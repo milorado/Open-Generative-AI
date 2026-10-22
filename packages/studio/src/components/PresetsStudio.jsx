@@ -35,6 +35,7 @@ const KIND_LABELS = {
   reference: "Reference Video",
   recast: "Recast",
   lipsync: "Lip-sync",
+  translate: "Translate",
   audio: "Audio",
 };
 

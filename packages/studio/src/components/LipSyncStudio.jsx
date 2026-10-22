@@ -628,8 +628,10 @@ export default function LipSyncStudio({
 
   // ── Generation ──────────────────────────────────────────────────────────
   const handleGenerate = async () => {
-    if (!audioUrl) {
-      alert("Please upload an audio file first.");
+    // Script-driven models (HeyGen Avatar IV) can speak the prompt instead of audio.
+    const scriptOnly = selectedModel?.audioOptional && prompt.trim();
+    if (!audioUrl && !scriptOnly) {
+      alert(selectedModel?.audioOptional ? "Upload an audio file or write a script first." : "Please upload an audio file first.");
       return;
     }
     if (inputMode === "image" && !imageUrl) {
@@ -647,8 +649,8 @@ export default function LipSyncStudio({
     try {
       const lipsyncParams = {
         model: selectedModelId,
-        audio_url: audioUrl,
       };
+      if (audioUrl) lipsyncParams.audio_url = audioUrl;
       if (inputMode === "image") lipsyncParams.image_url = imageUrl;
       else lipsyncParams.video_url = videoUrl;
       if (prompt && selectedModel?.hasPrompt) lipsyncParams.prompt = prompt;
@@ -990,7 +992,7 @@ export default function LipSyncStudio({
                 ref={textareaRef}
                 value={prompt}
                 onChange={handlePromptInput}
-                placeholder="Describe speech style..."
+                placeholder={selectedModel?.promptPlaceholder || "Describe speech style..."}
               />
             </div>
           </div>

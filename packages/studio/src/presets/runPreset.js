@@ -10,6 +10,7 @@ import {
     processRecast,
     processLipSync,
     generateAudio,
+    translateVideo,
 } from '../muapi.js';
 import {
     gatewayModels,
@@ -20,6 +21,7 @@ import {
     referenceModels,
     recastModels,
     lipsyncModels,
+    translateModels,
     audioModels,
 } from '../models.js';
 
@@ -44,6 +46,7 @@ const KIND_MODELS = {
     reference: referenceModels,
     recast: recastModels,
     lipsync: lipsyncModels,
+    translate: translateModels,
     audio: audioModels,
 };
 
@@ -89,6 +92,10 @@ export function validatePreset(preset) {
             if (!Array.isArray(s.options) || s.options.length === 0) return `select slot ${s.key} has no options`;
             if (s.default !== undefined && !s.options.includes(s.default)) return `slot ${s.key} default is not an option`;
         }
+        if (s.map && (s.type !== 'select' || !s.options.every((o) => Object.hasOwn(s.map, o)))) {
+            return `slot ${s.key} map must cover every option of a select`;
+        }
+        if (s.param && !/^[a-z_]+$/.test(s.param)) return `slot ${s.key} has bad param ${s.param}`;
     }
     for (const [, key] of (preset.template || '').matchAll(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g)) {
         if (!slotKeys.has(key)) return `template uses undefined slot ${key}`;
@@ -132,6 +139,7 @@ const RUNNERS = {
     reference: (apiKey, p) => generateMarketingStudioAd(apiKey, p),
     recast: (apiKey, p) => processRecast(apiKey, p),
     lipsync: (apiKey, p) => processLipSync(apiKey, p),
+    translate: (apiKey, p) => translateVideo(apiKey, p),
     // Audio models take their own field names; the rendered template fills the
     // model's main text field.
     audio: (apiKey, p) => {
@@ -142,14 +150,29 @@ const RUNNERS = {
     },
 };
 
+// Slots with `param` set a request field directly (voice, language, captions)
+// instead of filling the template; `map` turns a select label into its value.
+function paramSlotValues(preset, values) {
+    const out = {};
+    for (const s of preset.slots || []) {
+        if (!s.param) continue;
+        const value = values[s.key];
+        if (value === undefined || value === '') continue;
+        out[s.param] = s.map ? s.map[value] : value;
+    }
+    return out;
+}
+
 // Resolves the exact params a preset run sends, without sending them.
 export function buildPresetParams(preset, { slots = {}, media = {}, overrides = {} } = {}) {
     const missing = (preset.media || []).filter((m) => m.required && isMissing(media[m.key]));
     if (missing.length) throw new Error(`Missing ${missing.map((m) => m.label).join(', ')}`);
+    const values = { ...defaultSlotValues(preset), ...slots };
     return {
         model: preset.model,
-        prompt: renderTemplate(preset.template || '', { ...defaultSlotValues(preset), ...slots }),
+        prompt: renderTemplate(preset.template || '', values),
         ...preset.settings,
+        ...paramSlotValues(preset, values),
         ...overrides,
         ...collectMedia(preset, media),
     };

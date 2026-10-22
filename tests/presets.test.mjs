@@ -11,7 +11,7 @@ import {
     presetOutputType,
 } from '../packages/studio/src/presets/runPreset.js';
 
-const KINDS = ['image', 'i2i', 't2v', 'i2v', 'reference', 'recast', 'lipsync', 'audio'];
+const KINDS = ['image', 'i2i', 't2v', 'i2v', 'reference', 'recast', 'lipsync', 'translate', 'audio'];
 const SAMPLE_URL = { image: 'https://x/a.png', video: 'https://x/a.mp4', audio: 'https://x/a.mp3' };
 
 // Every media input filled with a placeholder URL of the right type.
@@ -29,8 +29,8 @@ test('every preset is valid and ids are unique', () => {
     }
 });
 
-test('the library is 12-16 presets and covers every kind', () => {
-    assert.ok(presets.length >= 12 && presets.length <= 16, `${presets.length} presets`);
+test('the library is 12-24 presets and covers every kind', () => {
+    assert.ok(presets.length >= 12 && presets.length <= 24, `${presets.length} presets`);
     const kinds = new Set(presets.map((p) => p.kind));
     for (const kind of KINDS) assert.ok(kinds.has(kind), `no preset of kind ${kind}`);
 });
@@ -72,7 +72,9 @@ test('slots are well-formed and all used by the template', () => {
         for (const slot of preset.slots || []) {
             const where = `${preset.id}.${slot.key}`;
             assert.ok(slot.label, `${where}: label`);
-            assert.ok(used.has(slot.key), `${where}: slot is never used in the template`);
+            // Param slots set a request field instead of filling the template.
+            if (slot.param) assert.ok(!used.has(slot.key), `${where}: param slot is also in the template`);
+            else assert.ok(used.has(slot.key), `${where}: slot is never used in the template`);
             if (slot.type === 'select') {
                 assert.ok(slot.options.every((o) => typeof o === 'string' && o.trim()), `${where}: options`);
                 assert.equal(new Set(slot.options).size, slot.options.length, `${where}: duplicate options`);
@@ -110,7 +112,7 @@ test('prompt-less models get an empty template and no slots', () => {
         const model = gatewayModels[preset.model];
         if (model.hasPrompt === false) {
             assert.equal(preset.template, '', `${preset.id}: ${preset.model} takes no prompt`);
-            assert.equal((preset.slots || []).length, 0, preset.id);
+            assert.ok((preset.slots || []).every((s) => s.param), `${preset.id}: only param slots allowed`);
             assert.equal(presetTakesPrompt(preset), false, preset.id);
         } else {
             assert.ok(preset.template.trim(), `${preset.id}: needs a template`);
@@ -126,7 +128,7 @@ test('every preset renders a complete prompt from its defaults', () => {
         assert.equal(params.model, preset.model);
         if (presetTakesPrompt(preset)) {
             for (const slot of preset.slots) {
-                if (slot.default) assert.ok(params.prompt.includes(slot.default.trim()), `${preset.id}: default of ${slot.key} missing`);
+                if (slot.default && !slot.param) assert.ok(params.prompt.includes(slot.default.trim()), `${preset.id}: default of ${slot.key} missing`);
             }
         }
     }
@@ -174,4 +176,40 @@ test('validatePreset rejects malformed definitions', () => {
     assert.match(validatePreset({ ...base, slots: [...base.slots, base.slots[0]] }), /duplicate slot/);
     assert.match(validatePreset({ ...base, slots: [{ key: 'surface', label: 'S', type: 'select', options: ['a'], default: 'b' }, ...base.slots.slice(1)] }), /default is not an option/);
     assert.match(validatePreset({ ...base, media: [{ key: 'p', label: 'P', accept: 'audio', maps: 'images_list' }] }), /cannot feed/);
+});
+
+test('param slot options are values the model accepts', () => {
+    for (const preset of presets) {
+        const model = gatewayModels[preset.model];
+        for (const slot of (preset.slots || []).filter((s) => s.param)) {
+            const where = `${preset.id}.${slot.key} -> ${slot.param}`;
+            assert.ok(model.fal.fields.includes(slot.param) || model.inputs?.[slot.param], `${where}: not a field of ${preset.model}`);
+            const input = model.inputs?.[slot.param];
+            for (const option of slot.options || []) {
+                const value = slot.map ? slot.map[option] : option;
+                if (input?.enum) assert.ok(input.enum.includes(value), `${where}: ${value} not allowed`);
+                if (input?.type === 'boolean') assert.equal(typeof value, 'boolean', where);
+            }
+        }
+    }
+});
+
+test('UGC A-roll sends the script as the prompt and its choices as fields', () => {
+    const preset = presets.find((p) => p.id === 'ugc-aroll-avatar');
+    const params = buildPresetParams(preset, { slots: { script: 'Okay, real talk.', captions: 'No captions' }, media: { avatar: 'https://x/a.png' } });
+    assert.equal(params.prompt, 'Okay, real talk.');
+    assert.equal(params.image_url, 'https://x/a.png');
+    assert.equal(params.voice, 'Brenda - UGC - 1.mp4');
+    assert.equal(params.aspect_ratio, '9:16');
+    assert.equal(params.talking_style, 'expressive');
+    assert.equal(params.caption, false);
+    assert.equal(params.resolution, '1080p');
+});
+
+test('Translate sends the chosen language and no prompt', () => {
+    const preset = presets.find((p) => p.id === 'translate-video');
+    const params = buildPresetParams(preset, { slots: { language: 'English (Canada)' }, media: { video: 'https://x/a.mp4' } });
+    assert.equal(params.output_language, 'English (Canada)');
+    assert.equal(params.video_url, 'https://x/a.mp4');
+    assert.equal(params.prompt, '');
 });

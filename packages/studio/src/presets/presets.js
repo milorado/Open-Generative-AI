@@ -5,12 +5,14 @@
 //   id:          unique, kebab-case
 //   name:        shown in the gallery
 //   category:    'image' | 'video' | 'audio'  (gallery grouping)
-//   kind:        'image' | 'i2i' | 't2v' | 'i2v' | 'reference' | 'recast' | 'lipsync' | 'audio'
+//   kind:        'image' | 'i2i' | 't2v' | 'i2v' | 'reference' | 'recast' | 'lipsync' | 'translate' | 'audio'
 //                which client call runs it
 //   model:       catalog endpoint id from models.js
 //   description: one line for the gallery card
 //   template:    prompt with {{slot}} placeholders ('' for models that take no prompt)
-//   slots:       [{ key, label, type: 'text' | 'textarea' | 'select', options?, default?, placeholder? }]
+//   slots:       [{ key, label, type: 'text' | 'textarea' | 'select', options?, default?, placeholder?, param?, map? }]
+//                param: send the value as this request field instead of filling the template
+//                map:   { option label: value sent } for a select param slot
 //   media:       [{ key, label, accept: 'image' | 'video' | 'audio', required?, maps }]
 //                maps: 'images_list' | 'image_url' | 'last_image' | 'video_url' | 'video_files' | 'audio_url'
 //   settings:    fixed params sent with the run (aspect_ratio, duration, resolution, ...)
@@ -27,6 +29,8 @@
 // - Seedance audio syntax: <ambience/SFX>, { dialogue }, (music).
 // - Camera moves are physical (push-in, dolly, orbit), never "zoom"; FOV in
 //   degrees from the 84/63/47/29 table; white balance in Kelvin.
+
+import { HEYGEN_LANGUAGES } from '../models.js';
 
 export const presets = [
   // ── Image ────────────────────────────────────────────────────────────────
@@ -440,6 +444,44 @@ Everything in the continuity anchors holds in every frame; only the action chang
       { key: 'master', label: 'Approved master video', accept: 'video', required: true, maps: 'video_url' },
       { key: 'voice', label: 'Localized voice track', accept: 'audio', required: true, maps: 'audio_url' },
     ],
+    settings: {},
+    source: 'localize-and-fanout',
+  },
+  {
+    id: 'ugc-aroll-avatar',
+    name: 'UGC A-roll (Talking Avatar)',
+    category: 'video',
+    kind: 'lipsync',
+    model: 'heygen-avatar-iv',
+    description: 'One photo + your script → a talking-to-camera A-roll with HeyGen Avatar IV. $0.10 per second; disclose that the speaker is AI.',
+    // The template is the script itself: HeyGen speaks it word for word.
+    template: '{{script}}',
+    slots: [
+      { key: 'script', label: 'Script (spoken word for word)', type: 'textarea', placeholder: 'Hook in the first sentence, then one idea per sentence, the way people talk. About 2.5 words per second: 75 words ≈ 30 s. Only claims you can back up.' },
+      { key: 'voice', label: 'Voice', type: 'select', param: 'voice', options: ['Brenda - UGC - 1.mp4', 'Rose - UGC - 1.mp4', 'George UGC 1', 'June - Lifelike', 'Chloe - Lifelike', 'Expressive Evan', 'Chill Brian', 'Warm Pro Narrator', 'Grace Elder', 'Professor Dean'], default: 'Brenda - UGC - 1.mp4' },
+      { key: 'format', label: 'Format', type: 'select', param: 'aspect_ratio', options: ['9:16', '1:1', '4:5', '16:9'], default: '9:16' },
+      { key: 'delivery', label: 'Delivery', type: 'select', param: 'talking_style', options: ['expressive', 'stable'], default: 'expressive' },
+      { key: 'captions', label: 'Captions', type: 'select', param: 'caption', options: ['Burned-in captions', 'No captions'], default: 'Burned-in captions', map: { 'Burned-in captions': true, 'No captions': false } },
+    ],
+    media: [
+      { key: 'avatar', label: 'Avatar photo (clear, front-facing face)', accept: 'image', required: true, maps: 'image_url' },
+      { key: 'voiceover', label: 'Voiceover (optional — replaces the script and voice)', accept: 'audio', maps: 'audio_url' },
+    ],
+    settings: { resolution: '1080p' },
+    source: 'ugc-testimonial-factory',
+  },
+  {
+    id: 'translate-video',
+    name: 'Translate Video (lip-synced)',
+    category: 'video',
+    kind: 'translate',
+    model: 'heygen-translate',
+    description: 'Re-voice a finished video in another language with matching lips (HeyGen Translate). $0.10 per second, up to 8 minutes.',
+    template: '',
+    slots: [
+      { key: 'language', label: 'Language', type: 'select', param: 'output_language', options: HEYGEN_LANGUAGES, default: 'French (Canada)' },
+    ],
+    media: [{ key: 'video', label: 'Video to translate', accept: 'video', required: true, maps: 'video_url' }],
     settings: {},
     source: 'localize-and-fanout',
   },

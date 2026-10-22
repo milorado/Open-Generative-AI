@@ -99,3 +99,8 @@ test('outputs are read from images, video and audio results', () => {
     assert.deepEqual(extractOutputs({ audio: { url: 'au' } }), ['au']);
     assert.deepEqual(extractOutputs(null), []);
 });
+
+test('HeyGen Avatar IV drops an empty script when audio is given', () => {
+    const input = toFalInput(getGatewayModel('heygen-avatar-iv'), { image_url: 'https://a/i.png', audio_url: 'https://a/v.mp3', prompt: '', voice: 'Jenny', caption: true });
+    assert.deepEqual(input, { voice: 'Jenny', image_url: 'https://a/i.png', audio_url: 'https://a/v.mp3', caption: true });
+});

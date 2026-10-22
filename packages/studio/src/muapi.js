@@ -1,4 +1,13 @@
-import { getModelById, getVideoModelById, getI2IModelById, getI2VModelById, getV2VModelById, getRecastModelById, getLipSyncModelById, getAudioModelById } from './models.js';
+import { getModelById, getVideoModelById, getI2IModelById, getI2VModelById, getV2VModelById, getRecastModelById, getLipSyncModelById, getAudioModelById, translateModels } from './models.js';
+
+// Copies the model's own catalog inputs (voice, captions, language, ...) from
+// params into payload when they are set; the gateway drops anything else.
+function withDeclaredInputs(payload, modelInfo, params) {
+    for (const key of Object.keys(modelInfo?.inputs || {})) {
+        if (params[key] !== undefined && params[key] !== null && params[key] !== '') payload[key] = params[key];
+    }
+    return payload;
+}
 
 // In an http(s) browser, generation and uploads go to our fal gateway
 // (app/api/api/v1), which holds the provider key server-side; the `key`/`apiKey`
@@ -194,7 +203,15 @@ export async function processV2V(apiKey, params) {
     if (modelInfo?.hasPrompt && params.prompt) {
         payload.prompt = params.prompt;
     }
-    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900);
+    return submitAndPoll(endpoint, withDeclaredInputs(payload, modelInfo, params), apiKey, params.onRequestId, 900);
+}
+
+// Translates a video's speech (HeyGen Translate): { model, video_url, output_language, enable_caption }.
+export async function translateVideo(apiKey, params) {
+    const modelInfo = translateModels.find((m) => m.id === params.model);
+    const endpoint = modelInfo?.endpoint || params.model;
+    const payload = withDeclaredInputs({ video_url: params.video_url }, modelInfo, params);
+    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 1800);
 }
 
 export async function processRecast(apiKey, params) {
@@ -227,7 +244,7 @@ export async function processLipSync(apiKey, params) {
     if (modelInfo?.hasPrompt) payload.prompt = params.prompt || '';
     if (params.resolution) payload.resolution = params.resolution;
     if (params.seed !== undefined && params.seed !== -1) payload.seed = params.seed;
-    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900);
+    return submitAndPoll(endpoint, withDeclaredInputs(payload, modelInfo, params), apiKey, params.onRequestId, 900);
 }
 
 export async function generateAudio(apiKey, params) {

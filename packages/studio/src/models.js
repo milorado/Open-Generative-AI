@@ -401,6 +401,11 @@ export const v2vModels = [
   },
 ];
 
+// HeyGen voice names exactly as fal lists them (some have trailing spaces).
+export const HEYGEN_VOICES = ['Warm Pro Narrator', 'Chill Brian', 'Ivy', 'John Doe', 'Monika Sogam', 'Hope ', 'Archer ', 'Brittney', 'Patrick', 'David Castlemore', 'Michael C', 'Adam Stone ', 'Juniper', 'Cassidy ', 'Jessica Anne Bogart', 'Arabella', 'Andrew', 'Spuds Oxley ', 'Grace Elder', 'Helen', 'Canyon Rivers', 'Derya - Lifelike - Excited 🤩', 'Mellow Marcus', 'Jack Sterling - Broadcaster 🎙️', 'Brenda - UGC - 1.mp4', 'Reid', 'Reagan', 'Terry', 'Jenny', 'Radio Rick', 'Denise', 'Tim in car - Excited 🤩', 'Iskander', 'Thompson', 'Delicate Daisy - Excited 🤩', 'Kingston', 'George UGC 1', 'Bold Blake', 'Jane', 'Expressive Evan', 'Marianne - IA', 'Aaron', 'Modern Recipe Host - Voice 1', 'Willow', 'Cute Chloe - Friendly 😊', 'Rafael', 'June - Lifelike', 'Crisp Chloe', 'Slick Simon', 'Nassim - Informative', 'Baritone Ben', 'Maxwell', 'Ellie Faye - Excited 🤩', 'Milani', 'Feisty Fiona - Excited 🤩', 'Professor Dean', 'Rose - UGC - 1.mp4', 'Shona', 'Hudson Wilder', 'Ann - IA', 'Alastair Kensington', 'Oxley', 'Christina', 'Andrew Rizz ', 'Peyton', 'Gerardo - Outdoor', 'Chloe - Lifelike', 'Stephanie', 'Anthony - IA', 'Signal - Voice 1', 'Luca', 'Lisa - Voice 1', 'T.W.Tucker', 'Jack Sullivan - Serious 😐', 'Winter', 'Mireia - Lifelike', 'Georgia', 'Stella', 'Masha - Lifelike', 'Charming Charles - Friendly 😊', 'Serenity', 'Annie - Excited', 'Ralph', 'Bethany', 'Dominic', 'Mason Finn', 'Leena', 'Veteran Victor', 'Tamara', 'Nik Public', 'Calm Chloe', 'Sevik', 'Reilly', 'Raul', 'Imposing Ian', 'Relaxed Ray', 'Dexter - Professional', 'Relaxed Rick', 'Edwin', 'Rupert Blackwood', 'Ginny', 'Hope'];
+// HeyGen Translate targets we offer; fal accepts ~180 (see its schema).
+export const HEYGEN_LANGUAGES = ['French (Canada)', 'English (Canada)', 'French (France)', 'English (United States)', 'English (UK)', 'Spanish (Mexico)', 'Spanish (Spain)', 'Portuguese', 'German', 'Italian', 'Japanese', 'Korean', 'Hindi', 'Arabic', 'Mandarin'];
+
 // ─── LipSync / Speech-to-Video models ────────────────────────────────────────
 // Image-based: portrait image + audio → talking video
 // Video-based: existing video + audio → lipsync video
@@ -431,6 +436,47 @@ export const lipsyncModels = [
     hasPrompt: true,
     description: 'Build a video around 2–20 seconds of audio, starting from your image.',
     fal: { id: 'lightricks/ltx-2.5/audio-to-video/fast', fields: ['image_url', 'audio_url', 'prompt'] },
+  },
+  {
+    id: 'heygen-avatar-iv',
+    name: 'HeyGen Avatar IV',
+    endpoint: 'heygen-avatar-iv',
+    category: 'image',
+    hasPrompt: true,
+    // The prompt is the script the avatar speaks (word for word); uploaded audio overrides it.
+    scriptPrompt: true,
+    audioOptional: true,
+    promptPlaceholder: 'Script the avatar speaks, or upload audio instead...',
+    description: 'Talking avatar from one photo, speaking your script or audio ($0.10 per second of video).',
+    inputs: {
+      voice: { name: 'voice', title: 'Voice', type: 'string', enum: HEYGEN_VOICES, default: 'Warm Pro Narrator' },
+      aspect_ratio: aspect(['9:16', '16:9', '1:1', '4:5', '5:4', 'auto']),
+      resolution: resolution(['1080p', '720p', '540p', '480p', '360p']),
+      talking_style: { name: 'talking_style', title: 'Talking style', type: 'string', enum: ['expressive', 'stable'], default: 'expressive' },
+      caption: { name: 'caption', title: 'Captions', type: 'boolean', default: false },
+    },
+    fal: { id: 'fal-ai/heygen/avatar4/image-to-video', fields: ['image_url', 'audio_url', 'prompt', 'voice', 'aspect_ratio', 'resolution', 'talking_style', 'caption'], defaults: { voice: 'Warm Pro Narrator' } },
+  },
+];
+
+// ─── Video translation ───────────────────────────────────────────────────────
+// Kept out of v2vModels: Video Studio has no language picker. Runs from Presets
+// and Batch (kind 'translate').
+export const translateModels = [
+  {
+    id: 'heygen-translate',
+    name: 'HeyGen Translate',
+    endpoint: 'heygen-translate',
+    family: 'heygen',
+    provider: 'heygen',
+    provider_name: 'HeyGen',
+    videoField: 'video_url',
+    hasPrompt: false,
+    description: 'Translate the speech in a video into another language with matching lip-sync ($0.10 per second; up to 8 minutes).',
+    inputs: {
+      output_language: { name: 'output_language', title: 'Language', type: 'string', enum: HEYGEN_LANGUAGES, default: 'French (Canada)' },
+    },
+    fal: { id: 'fal-ai/heygen/v2/translate/precision', fields: ['video_url', 'output_language'] },
   },
 ];
 
@@ -616,7 +662,7 @@ export const audioModels = [
 
 // Every model the gateway may run, keyed by endpoint.
 export const gatewayModels = Object.fromEntries(
-  [...t2iModels, ...i2iModels, ...t2vModels, ...i2vModels, ...referenceModels, ...v2vModels, ...lipsyncModels, ...recastModels, ...audioModels]
+  [...t2iModels, ...i2iModels, ...t2vModels, ...i2vModels, ...referenceModels, ...v2vModels, ...lipsyncModels, ...translateModels, ...recastModels, ...audioModels]
     .map((m) => [m.endpoint, m]),
 );
 
