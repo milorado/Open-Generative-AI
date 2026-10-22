@@ -1,65 +1,98 @@
 import { NextResponse } from 'next/server';
+import { createFalClient, ApiError } from '@fal-ai/client';
+import { getGatewayModel, toFalInput, extractOutputs, encodeRequestId, decodeRequestId } from '@/lib/falGateway';
 
-const MUAPI_BASE = 'https://api.muapi.ai';
+// Our generation gateway. The studio client (packages/studio/src/muapi.js)
+// calls /api/api/v1/* with MuAPI-shaped requests; we run them on fal with the
+// server's FAL_KEY so no key ever reaches the browser.
+//   POST {endpoint}                 submit a job       -> { request_id }
+//   GET  predictions/{id}/result    poll a job         -> { status, outputs? }
+//   POST upload_file                multipart upload   -> { url }
 
-function getApiKey(request) {
-    const headerKey = request.headers.get('x-api-key');
-    if (headerKey) return headerKey;
-    // Cookie-based auth removed for security (CWE-522)
-    return null;
+function getFal() {
+    const key = process.env.FAL_KEY;
+    if (!key) return null;
+    return createFalClient({ credentials: key });
 }
 
-function cleanHeaders(request) {
-    const headers = new Headers(request.headers);
-    headers.delete('host');
-    headers.delete('connection');
-    headers.delete('cookie');
-    return headers;
+function missingKey() {
+    return NextResponse.json({ error: 'FAL_KEY is not configured on the server' }, { status: 503 });
 }
 
-// Proxies /api/api/v1/* -> https://api.muapi.ai/api/v1/*
-// This is required because the AiAgent library hardcodes a double /api/api
+function falError(error) {
+    if (error instanceof ApiError) {
+        const detail = error.body?.detail;
+        const message = typeof detail === 'string' ? detail : JSON.stringify(detail ?? error.message);
+        // 401/403 from fal means our server key is wrong, not the user's: report it as a server error.
+        const status = error.status === 401 || error.status === 403 ? 502 : error.status;
+        return NextResponse.json({ error: message }, { status });
+    }
+    return NextResponse.json({ error: error.message }, { status: 500 });
+}
+
+async function pollResult(fal, id) {
+    const decoded = decodeRequestId(id);
+    if (!decoded) return NextResponse.json({ error: 'Unknown request id' }, { status: 404 });
+    const { model, falRequestId } = decoded;
+
+    const status = await fal.queue.status(model.fal.id, { requestId: falRequestId });
+    if (status.status !== 'COMPLETED') {
+        return NextResponse.json({ status: 'processing', queue_position: status.queue_position });
+    }
+    try {
+        const { data } = await fal.queue.result(model.fal.id, { requestId: falRequestId });
+        return NextResponse.json({ status: 'completed', outputs: extractOutputs(data) });
+    } catch (error) {
+        // A finished job whose result can't be fetched failed on fal's side (validation, NSFW, ...).
+        if (error instanceof ApiError && error.status < 500) {
+            const detail = error.body?.detail;
+            return NextResponse.json({ status: 'failed', error: typeof detail === 'string' ? detail : JSON.stringify(detail ?? error.message) });
+        }
+        throw error;
+    }
+}
+
 export async function GET(request, { params }) {
-    const slug = await params;
-    const pathSegments = slug.path || [];
-    const path = pathSegments.join('/');
-    
-    const { search } = new URL(request.url);
-    const targetUrl = `${MUAPI_BASE}/api/v1/${path}${search}`;
-
-    const headers = cleanHeaders(request);
-    const apiKey = getApiKey(request);
-
-    // NOTE: credential logging removed for security (CWE-200)
-    if (apiKey) headers.set('x-api-key', apiKey);
+    const { path = [] } = await params;
+    const fal = getFal();
+    if (!fal) return missingKey();
 
     try {
-        const response = await fetch(targetUrl, { headers, method: 'GET' });
-        const data = await response.json();
-        return NextResponse.json(data, { status: response.status });
+        if (path[0] === 'predictions' && path[2] === 'result' && path.length === 3) {
+            return await pollResult(fal, path[1]);
+        }
+        return NextResponse.json({ error: 'Not found' }, { status: 404 });
     } catch (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return falError(error);
     }
 }
 
 export async function POST(request, { params }) {
-    const slug = await params;
-    const pathSegments = slug.path || [];
-    const path = pathSegments.join('/');
-    
-    const { search } = new URL(request.url);
-    const targetUrl = `${MUAPI_BASE}/api/v1/${path}${search}`;
-
-    const headers = cleanHeaders(request);
-    const apiKey = getApiKey(request);
-    if (apiKey) headers.set('x-api-key', apiKey);
+    const { path = [] } = await params;
+    const fal = getFal();
+    if (!fal) return missingKey();
 
     try {
-        const body = await request.arrayBuffer();
-        const response = await fetch(targetUrl, { method: 'POST', headers, body });
-        const data = await response.json();
-        return NextResponse.json(data, { status: response.status });
+        if (path[0] === 'predictions' && path[2] === 'result' && path.length === 3) {
+            return await pollResult(fal, path[1]);
+        }
+
+        if (path.length === 1 && path[0] === 'upload_file') {
+            const form = await request.formData();
+            const file = form.get('file');
+            if (!(file instanceof Blob)) return NextResponse.json({ error: 'Missing file' }, { status: 400 });
+            const url = await fal.storage.upload(file);
+            return NextResponse.json({ url });
+        }
+
+        const model = path.length === 1 ? getGatewayModel(path[0]) : null;
+        if (!model) return NextResponse.json({ error: `Unknown model endpoint: ${path.join('/')}` }, { status: 404 });
+
+        const payload = await request.json();
+        const input = toFalInput(model, payload);
+        const { request_id } = await fal.queue.submit(model.fal.id, { input });
+        return NextResponse.json({ request_id: encodeRequestId(model.endpoint, request_id) });
     } catch (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return falError(error);
     }
 }

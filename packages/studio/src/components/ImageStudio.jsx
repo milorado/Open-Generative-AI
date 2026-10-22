@@ -635,7 +635,7 @@ function ModelDropdown({ models, selectedModel, onSelect, onClose }) {
   
   models.forEach(m => {
     const pId = m.provider || 'muapi';
-    const pName = m.provider_name || 'Muapi';
+    const pName = m.provider_name || 'Other';
     if (!seenProviders.has(pId)) {
       seenProviders.add(pId);
       availableProviders.push({ id: pId, name: pName });
@@ -1322,7 +1322,7 @@ export default function ImageStudio({
                     title="Download"
                     onClick={(e) => {
                       e.stopPropagation();
-                      downloadImage(entry.url, `muapi-${entry.id || idx}.jpg`);
+                      downloadImage(entry.url, `image-${entry.id || idx}.jpg`);
                     }}
                     className="p-2 bg-black/60 backdrop-blur-md rounded-full text-white hover:bg-primary hover:text-black transition-all border border-white/10"
                   >

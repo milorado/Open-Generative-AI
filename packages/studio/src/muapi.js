@@ -1,7 +1,9 @@
 import { getModelById, getVideoModelById, getI2IModelById, getI2VModelById, getV2VModelById, getRecastModelById, getLipSyncModelById, getAudioModelById } from './models.js';
 
-// In an http(s) browser we route through the host app's proxy (Next.js routes
-// under /api/* re-issue the call server-side) so api.muapi.ai CORS is bypassed.
+// In an http(s) browser, generation and uploads go to our fal gateway
+// (app/api/api/v1), which holds the provider key server-side; the `key`/`apiKey`
+// arguments below are ignored for those calls. The workflow/agent helpers further
+// down still target MuAPI and back studios that are hidden for now.
 // SSR (no window) and Electron's file:// renderer call the upstream directly.
 const BASE_URL = (typeof window !== 'undefined' && window.location?.protocol?.startsWith('http'))
     ? '/api'
@@ -20,7 +22,7 @@ async function pollForResult(requestId, key, maxAttempts = 900, interval = 2000)
         await new Promise(resolve => setTimeout(resolve, interval));
         try {
             const response = await fetch(pollUrl, {
-                headers: { 'Content-Type': 'application/json', 'x-api-key': key }
+                headers: { 'Content-Type': 'application/json' }
             });
             if (!response.ok) {
                 const errText = await response.text();
@@ -43,7 +45,7 @@ async function submitAndPoll(endpoint, payload, key, onRequestId, maxAttempts = 
     const url = `${BASE_URL}/api/v1/${endpoint}`;
     const response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': key },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
     });
     if (!response.ok) {
@@ -155,11 +157,12 @@ export async function generateI2V(apiKey, params) {
 }
 
 export async function generateMarketingStudioAd(apiKey, params) {
-    const endpoint = params.resolution === '1080p' ? 'sd-2-vip-omni-reference-1080p' : 'seedance-2-vip-omni-reference';
+    const endpoint = 'seedance-2.5-reference';
     const payload = {
         prompt: params.prompt,
         aspect_ratio: params.aspect_ratio || '16:9',
         duration: params.duration || 5,
+        resolution: params.resolution || '720p',
         images_list: params.images_list || [],
         video_files: params.video_files || []
     };
@@ -235,7 +238,6 @@ export function uploadFile(apiKey, file, onProgress) {
 
         const xhr = new XMLHttpRequest();
         xhr.open('POST', url);
-        xhr.setRequestHeader('x-api-key', apiKey);
 
         if (onProgress) {
             xhr.upload.onprogress = (event) => {

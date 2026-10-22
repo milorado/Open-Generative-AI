@@ -201,7 +201,7 @@ function ModelDropdown({ imageMode, selectedModel, onSelect, onClose }) {
   
   allCurrentModels.forEach(m => {
     const pId = m.provider || 'muapi';
-    const pName = m.provider_name || 'Muapi';
+    const pName = m.provider_name || 'Other';
     if (!seenProviders.has(pId)) {
       seenProviders.add(pId);
       availableProviders.push({ id: pId, name: pName });

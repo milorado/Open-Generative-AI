@@ -1,7 +1,7 @@
 import StandaloneShell from '@/components/StandaloneShell';
 
 export const metadata = {
-  title: 'Studio — Open Generative AI',
+  title: process.env.NEXT_PUBLIC_STUDIO_NAME || 'Studio',
 };
 
 export default function StudioPage() {

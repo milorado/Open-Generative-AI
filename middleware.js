@@ -10,35 +10,35 @@ function addSecurityHeaders(response) {
     // Referrer policy
     response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
     // Content Security Policy - restricts script sources to prevent XSS (CWE-79).
-    // connect-src covers *.muapi.ai (not just api.muapi.ai) because generated
-    // media, model thumbnails, and other assets are served from cdn.muapi.ai
-    // and other muapi subdomains that the renderer fetches directly.
+    // Generation goes through our own /api routes; connect-src also allows fal's
+    // media CDN because the studios fetch finished files from there for download.
     response.headers.set(
         'Content-Security-Policy',
-        "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https://muapi.ai https://*.muapi.ai; font-src 'self' data:;"
+        "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https://fal.media https://*.fal.media; font-src 'self' data:;"
     );
     return response;
 }
 
+// Routes that proxied MuAPI's hosted services (workflows, agents, design agent,
+// apps, its upload endpoints) and the pages built on them. They stay in the tree
+// for reference but are switched off until they run on our own backend.
+const MUAPI_ONLY_PREFIXES = [
+    '/api/workflow',
+    '/api/app',
+    '/api/agents',
+    '/api/v1',
+    '/api/upload-binary',
+    '/agents',
+    '/workflow',
+    '/assistant',
+];
+
 export function middleware(request) {
-    const url = request.nextUrl;
+    const { pathname } = request.nextUrl;
 
-    // Catch requests to /api/workflow, /api/app, and /api/v1
-    const isMuApi = url.pathname.startsWith('/api/workflow') ||
-                    url.pathname.startsWith('/api/app') ||
-                    url.pathname.startsWith('/api/v1');
-
-    if (isMuApi) {
-        // Exclude paths that have their own dedicated route handlers with custom logic
-        const isHandledByRoute = url.pathname.startsWith('/api/v1/creative-agent') ||
-                                url.pathname.startsWith('/api/v1/get_upload_url') ||
-                                url.pathname.startsWith('/api/v1/upload-binary');
-
-        if (url.pathname.startsWith('/api/v1') && !isHandledByRoute) {
-            const targetUrl = new URL(url.pathname + url.search, 'https://api.muapi.ai');
-            const rewriteResponse = NextResponse.rewrite(targetUrl);
-            return addSecurityHeaders(rewriteResponse);
-        }
+    const isMuApiOnly = MUAPI_ONLY_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+    if (isMuApiOnly) {
+        return addSecurityHeaders(NextResponse.json({ error: 'Not found' }, { status: 404 }));
     }
 
     // Add security headers to all responses
