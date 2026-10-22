@@ -11,6 +11,7 @@
 //   duration  'string' when the model wants "5" instead of 5
 //   upper     uppercase the resolution ('1k' -> '1K')
 //   defaults  inputs sent unless the studio sets them
+//   rename    { studioField: falField } for models that name an input differently
 // Schemas were read from https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=…
 
 const prompt = { name: 'prompt', title: 'Prompt', type: 'string' };
@@ -220,6 +221,28 @@ export const t2vModels = [
     inputs: { prompt, aspect_ratio: aspect(WAN_RATIOS), duration: duration([5, 10]), resolution: resolution(['1080p', '720p', '480p']) },
     fal: { id: 'alibaba/wan-3.0/text-to-video', fields: ['prompt', 'aspect_ratio', 'duration', 'resolution', 'audio'], defaults: { audio: true } },
   },
+  {
+    id: 'ltx-2.5-fast',
+    name: 'LTX 2.5 Fast',
+    endpoint: 'ltx-2.5-fast',
+    family: 'ltx-2.5-fast',
+    provider: 'lightricks',
+    provider_name: 'Lightricks',
+    description: 'Fast, cheap drafts with native audio.',
+    inputs: { prompt, aspect_ratio: aspect(['16:9', '9:16']), duration: duration([6, 8, 10, 12, 16, 20]), resolution: resolution(['1080p', '720p', '1440p', '2160p']) },
+    fal: { id: 'lightricks/ltx-2.5/text-to-video/fast', fields: ['prompt', 'aspect_ratio', 'duration', 'resolution', 'generate_audio'], defaults: { generate_audio: true } },
+  },
+  {
+    id: 'hunyuan-video-1.5',
+    name: 'HunyuanVideo 1.5',
+    endpoint: 'hunyuan-video-1.5',
+    family: 'hunyuan-video-1.5',
+    provider: 'tencent',
+    provider_name: 'Tencent',
+    description: 'Open-weights model; 480p, about 5 seconds.',
+    inputs: { prompt, aspect_ratio: aspect(['16:9', '9:16']) },
+    fal: { id: 'fal-ai/hunyuan-video-v1.5/text-to-video', fields: ['prompt', 'aspect_ratio', 'seed'] },
+  },
 ];
 
 // ==========================================
@@ -286,6 +309,29 @@ export const i2vModels = [
     inputs: { prompt, aspect_ratio: aspect(['adaptive', ...WAN_RATIOS]), duration: duration([5, 10]), resolution: resolution(['1080p', '720p', '480p']) },
     fal: { id: 'alibaba/wan-3.0/image-to-video', fields: ['prompt', 'start_image_url', 'end_image_url', 'aspect_ratio', 'duration', 'resolution', 'audio'], defaults: { audio: true } },
   },
+  {
+    id: 'ltx-2.5-fast-i2v',
+    name: 'LTX 2.5 Fast',
+    endpoint: 'ltx-2.5-fast-i2v',
+    family: 'ltx-2.5-fast',
+    provider: 'lightricks',
+    provider_name: 'Lightricks',
+    imageField: 'image_url',
+    lastImageField: 'end_image_url',
+    inputs: { prompt, aspect_ratio: aspect(['auto', '16:9', '9:16']), duration: duration([6, 8, 10, 12, 16, 20]), resolution: resolution(['1080p', '720p', '1440p', '2160p']) },
+    fal: { id: 'lightricks/ltx-2.5/image-to-video/fast', fields: ['prompt', 'image_url', 'end_image_url', 'aspect_ratio', 'duration', 'resolution', 'generate_audio'], defaults: { generate_audio: true } },
+  },
+  {
+    id: 'hunyuan-video-1.5-i2v',
+    name: 'HunyuanVideo 1.5',
+    endpoint: 'hunyuan-video-1.5-i2v',
+    family: 'hunyuan-video-1.5',
+    provider: 'tencent',
+    provider_name: 'Tencent',
+    imageField: 'image_url',
+    inputs: { prompt, aspect_ratio: aspect(['16:9', '9:16']) },
+    fal: { id: 'fal-ai/hunyuan-video-v1.5/image-to-video', fields: ['prompt', 'image_url', 'aspect_ratio', 'seed'] },
+  },
 ];
 
 // Reference-to-video: product + avatar images (and optional clips) drive one ad.
@@ -317,6 +363,18 @@ export const v2vModels = [
     description: 'Upscale a video 2x.',
     fal: { id: 'blackforestlabs/flux-video-upscale', fields: ['video_url'] },
   },
+  {
+    id: 'hunyuan-foley',
+    name: 'Hunyuan Foley',
+    endpoint: 'hunyuan-foley',
+    family: 'hunyuan',
+    provider: 'tencent',
+    provider_name: 'Tencent',
+    videoField: 'video_url',
+    hasPrompt: true,
+    description: 'Add matching sound effects and ambience to a silent video.',
+    fal: { id: 'fal-ai/hunyuan-video-foley', fields: ['video_url', 'text_prompt'], rename: { prompt: 'text_prompt' } },
+  },
 ];
 
 // ─── LipSync / Speech-to-Video models ────────────────────────────────────────
@@ -340,6 +398,15 @@ export const lipsyncModels = [
     hasPrompt: false,
     description: 'Re-sync the lips in an existing video to new audio.',
     fal: { id: 'fal-ai/sync-lipsync/v3', fields: ['video_url', 'audio_url'] },
+  },
+  {
+    id: 'ltx-2.5-audio-to-video',
+    name: 'LTX 2.5 Audio-to-Video',
+    endpoint: 'ltx-2.5-audio-to-video',
+    category: 'image',
+    hasPrompt: true,
+    description: 'Build a video around 2–20 seconds of audio, starting from your image.',
+    fal: { id: 'lightricks/ltx-2.5/audio-to-video/fast', fields: ['image_url', 'audio_url', 'prompt'] },
   },
 ];
 

@@ -8,7 +8,7 @@ import { getGatewayModel, toFalInput, extractOutputs, encodeRequestId, decodeReq
 function falFieldFor(model, key) {
     if (key === 'aspect_ratio' && model.fal.size === 'image_size') return 'image_size';
     if (key === 'images_list') return model.fal.images;
-    return key;
+    return model.fal.rename?.[key] ?? key;
 }
 
 test('every catalog input reaches a field the fal model accepts', () => {
@@ -21,7 +21,18 @@ test('every catalog input reaches a field the fal model accepts', () => {
             assert.ok(model.fal.fields.includes(field), `${model.id}: ${field} is dropped`);
         }
         if (model.imageField === 'images_list') assert.ok(model.fal.images, `${model.id}: images_list has no target`);
+        if (model.hasPrompt) assert.ok(model.fal.fields.includes(falFieldFor(model, 'prompt')), `${model.id}: prompt is dropped`);
     }
+});
+
+test('Hunyuan Foley sends the studio prompt as text_prompt', () => {
+    const input = toFalInput(getGatewayModel('hunyuan-foley'), { video_url: 'https://a/v.mp4', prompt: 'rain on a tin roof' });
+    assert.deepEqual(input, { video_url: 'https://a/v.mp4', text_prompt: 'rain on a tin roof' });
+});
+
+test('LTX 2.5 keeps an integer duration and audio on by default', () => {
+    const input = toFalInput(getGatewayModel('ltx-2.5-fast-i2v'), { prompt: 'x', image_url: 'https://a/i.png', duration: '8', resolution: '1080p' });
+    assert.deepEqual(input, { generate_audio: true, prompt: 'x', image_url: 'https://a/i.png', duration: 8, resolution: '1080p' });
 });
 
 test('Cinema Studio request: resolution is uppercased and empty references are dropped', () => {

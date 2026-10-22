@@ -148,6 +148,10 @@ fal queue  (fal.queue.submit / status / result)
    Copy a similar existing entry; the comments in `models.js` explain each key.
 4. Run `node --test tests/falGateway.test.mjs`. It checks that every input a
    catalog entry offers maps to a field its fal endpoint accepts.
+   Then run `node scripts/check-catalog.mjs`, which compares every entry with
+   fal's live schemas (field names, required inputs, allowed enum values).
+   If the model takes a prompt in a new kind of studio, give it a profile in
+   `lib/director/prompts.js` (`tests/director.test.mjs` enforces this).
 5. If you removed models, bump `CATALOG_VERSION` in
    `components/StandaloneShell.js` so saved selections reset.
 
