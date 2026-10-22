@@ -1,0 +1,38 @@
+# Keep the build context small and secret-free. The image installs its own
+# dependencies (npm ci) and builds .next itself.
+
+# Dependencies and build output (rebuilt inside the image)
+node_modules
+**/node_modules
+.next
+out
+packages/studio/dist
+
+# Secrets and local data: never baked into an image layer
+.env
+.env.*
+!.env.example
+data
+*.pem
+
+# Upstream submodules that are not npm workspaces (not used by the app)
+packages/Vibe-Workflow
+packages/Open-Poe-AI
+packages/Open-AI-Design-Agent
+
+# Not needed at build or run time
+.git
+.github
+.vscode
+.idea
+.claude
+tests
+docs
+deploy
+DEPLOY.md
+Dockerfile
+docker-compose.yml
+.dockerignore
+release
+*.log
+.DS_Store

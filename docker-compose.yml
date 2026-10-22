@@ -1,9 +1,59 @@
+# fal-studio on the VPS (see DEPLOY.md). Lives in /opt/fal-studio next to its
+# .env and data/; deploy/deploy.sh syncs the code and runs
+#   docker compose build && docker compose up -d
+#
+# Port 3100 is bound to 127.0.0.1 only: the public way in is the CloudPanel
+# nginx vhost for studio.contentking.ca (deploy/nginx-vhost.conf), like the
+# spine services (Postiz :5000, Shlink :8081, Listmonk :9000, Twenty :3001).
+#
+# Locally: `cp deploy/.env.production.example .env`, fill it in, then
+# `docker compose up --build` and open http://127.0.0.1:3100 (the session
+# cookie is Secure, so log in via localhost, not a LAN IP).
+
+name: fal-studio
+
 services:
-  open-generative-ai:
-    build: .
-    container_name: open-generative-ai
-    ports:
-      - "3001:3000"
+  fal-studio:
+    build:
+      context: .
+      args:
+        # NEXT_PUBLIC_* is inlined into the browser bundle at build time, so it
+        # comes from .env here (Compose reads ./.env for ${...} substitution).
+        NEXT_PUBLIC_STUDIO_NAME: ${NEXT_PUBLIC_STUDIO_NAME:-Studio}
+        # Set by deploy/deploy.sh (git short sha); shown by GET /api/health.
+        APP_COMMIT: ${APP_COMMIT:-unknown}
+    image: fal-studio:latest
+    container_name: fal-studio
+    env_file: .env
     environment:
-      - NODE_ENV=production
+      NODE_ENV: production
+      DATA_DIR: /data
+      # Keep V8's heap well under the container limit so it collects garbage
+      # before the kernel OOM-kills the container (ffmpeg shares the limit).
+      NODE_OPTIONS: --max-old-space-size=1024
+    ports:
+      - "127.0.0.1:3100:3000"
+    volumes:
+      # Library SQLite, copied media, clipping jobs. Resolves to
+      # /opt/fal-studio/data on the VPS; must be owned by uid 1000 (the image's
+      # `node` user). Never synced or deleted by deploy.sh; see deploy/backup.sh.
+      - ./data:/data
     restart: unless-stopped
+    # Sized against the box: 7.8 GB RAM, ~3.2 GB available with the spine,
+    # weave, MariaDB and PHP-FPM running and swap already in use. 1.5 GB covers
+    # Next (~60-250 MB) plus a couple of concurrent ffmpeg clipping/QC jobs;
+    # 2 of the 4 vCPUs so an ffmpeg encode can't starve the other sites.
+    mem_limit: 1536m
+    memswap_limit: 2g
+    cpus: 2.0
+    pids_limit: 512
+    security_opt:
+      - no-new-privileges:true
+    # Lets in-flight requests and ffmpeg jobs finish on `docker compose up -d`
+    # recreation before SIGKILL.
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"

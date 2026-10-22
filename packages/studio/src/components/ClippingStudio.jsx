@@ -1,985 +1,903 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { runClipping, uploadFile } from "../muapi.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { uploadFile } from "../muapi.js";
 import {
-  PROMPT_CONTROL_LABEL_CLASS,
-  PROMPT_MEDIA_PREVIEW_CLASS,
-  PromptAspectRatioIcon,
-  PromptAction,
-  PromptComposer,
-  PromptControls,
-  PromptFooter,
-  PromptMenuItem,
-  PromptMenuList,
-  PromptPopover,
-  PromptPopoverHeader,
-  PromptDurationIcon,
-  PromptTextarea,
-  promptControlClassName,
-  promptMediaButtonClassName,
-} from "./prompt/PromptComposer.jsx";
+  ASPECTS,
+  CAPTION_STYLES,
+  DEFAULT_OPTIONS,
+  LANGUAGES,
+  LIMITS,
+  MAX_UPLOAD_BYTES,
+  cancelClippingJob,
+  checkClipping,
+  clipFileName,
+  downloadText,
+  downloadUrl,
+  formatBytes,
+  formatClock,
+  formatUsd,
+  getClippingJob,
+  isTerminal,
+  jobRequest,
+  planClipping,
+  pollClippingJob,
+  startClipping,
+} from "../clipping/client.js";
 
-// ---------------------------------------------------------------------------
-// Inline SVG Icons
-// ---------------------------------------------------------------------------
-const ScissorsIcon = ({ className = "text-[#22d3ee]" }) => (
-  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+// Clipping Studio: a long video in, vertical shorts out. The server
+// (/api/clipping, lib/clipping) transcribes with word timestamps, has Claude
+// pick hook-first highlights and place the crop, then renders each clip with
+// ffmpeg (9:16 / 1:1 / 4:5 at 1080 wide, -14 LUFS, burned captions) and
+// uploads it to fal storage. Flow here: source -> options -> plan (cost) ->
+// confirm -> progress per stage -> results.
+
+const PERSIST_KEY = "clipping_studio_v2";
+const NOTIFIED_KEY = "clipping_studio_notified";
+const LENGTH_PRESETS = [
+  [15, 30],
+  [15, 60],
+  [30, 60],
+  [45, 90],
+];
+const ASPECT_LABELS = { "9:16": "9:16 Shorts", "1:1": "1:1 Square", "4:5": "4:5 Portrait" };
+const ASPECT_CLASS = { "9:16": "aspect-[9/16]", "1:1": "aspect-square", "4:5": "aspect-[4/5]" };
+const GRID_CLASS = {
+  "9:16": "grid-cols-2 sm:grid-cols-3 2xl:grid-cols-4",
+  "1:1": "grid-cols-1 min-[420px]:grid-cols-2 xl:grid-cols-3",
+  "4:5": "grid-cols-1 min-[420px]:grid-cols-2 xl:grid-cols-3",
+};
+
+// ── Small helpers ────────────────────────────────────────────────────────────
+
+function readStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorage(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Private mode / quota: the studio still works without it.
+  }
+}
+
+function requestKey(videoUrl, opts) {
+  try {
+    return JSON.stringify(jobRequest(videoUrl, opts));
+  } catch {
+    return "";
+  }
+}
+
+function sourceLabel(job) {
+  try {
+    const url = new URL(job?.input?.video_url);
+    const name = decodeURIComponent(url.pathname.split("/").pop() || "");
+    return name || url.hostname;
+  } catch {
+    return "Video";
+  }
+}
+
+function formatWhen(iso) {
+  try {
+    return new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
+// ── Icons ────────────────────────────────────────────────────────────────────
+
+const Icon = ({ children, size = 14, strokeWidth = 2 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {children}
+  </svg>
+);
+const ScissorsIcon = () => (
+  <Icon size={18}>
     <circle cx="6" cy="6" r="3" />
     <circle cx="6" cy="18" r="3" />
     <line x1="9.8" y1="8.2" x2="21" y2="19.4" />
     <line x1="9.8" y1="15.8" x2="21" y2="4.6" />
-  </svg>
+  </Icon>
 );
-
-const TrashIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-    <polyline points="3 6 5 6 21 6" />
-    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-    <line x1="10" y1="11" x2="10" y2="17" />
-    <line x1="14" y1="11" x2="14" y2="17" />
-  </svg>
+const UploadIcon = () => (
+  <Icon size={18}>
+    <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
+    <polyline points="17 8 12 3 7 8" />
+    <line x1="12" y1="3" x2="12" y2="15" />
+  </Icon>
 );
-
-const PlayIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-    <path d="M8 5v14l11-7z" />
-  </svg>
-);
-
 const DownloadIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />
-  </svg>
+  <Icon size={13}>
+    <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
+    <polyline points="7 10 12 15 17 10" />
+    <line x1="12" y1="15" x2="12" y2="3" />
+  </Icon>
 );
-
+const CloseIcon = () => (
+  <Icon size={12} strokeWidth={2.5}>
+    <line x1="18" y1="6" x2="6" y2="18" />
+    <line x1="6" y1="6" x2="18" y2="18" />
+  </Icon>
+);
+const CheckIcon = () => (
+  <Icon size={12} strokeWidth={3}>
+    <polyline points="20 6 9 17 4 12" />
+  </Icon>
+);
 const CopyIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-  </svg>
+  <Icon size={13}>
+    <rect x="9" y="9" width="13" height="13" rx="2" />
+    <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+  </Icon>
+);
+const RetryIcon = () => (
+  <Icon size={13}>
+    <polyline points="1 4 1 10 7 10" />
+    <path d="M3.51 15a9 9 0 102.13-9.36L1 10" />
+  </Icon>
 );
 
-const getAspectClass = (ar) => {
-  switch (ar) {
-    case "16:9": return "aspect-video";
-    case "1:1": return "aspect-square";
-    case "4:5": return "aspect-[4/5]";
-    case "4:3": return "aspect-[4/3]";
-    case "3:4": return "aspect-[3/4]";
-    case "9:16":
-    default:
-      return "aspect-[9/16]";
-  }
-};
+// ── Pieces ───────────────────────────────────────────────────────────────────
 
-// ---------------------------------------------------------------------------
-// Main Clipping Studio Component
-// ---------------------------------------------------------------------------
-export default function ClippingStudio({
-  apiKey,
-  onGenerationComplete,
-  onGenerationError,
-  droppedFiles,
-  onFilesHandled,
-}) {
-  const PERSIST_KEY = "hg_clipping_studio_persistent";
-
-  // ── Clipping Parameters State ───────────────────────────────────────────
-  const [videoUrl, setVideoUrl] = useState("");
-  const [numHighlights, setNumHighlights] = useState(3);
-  const [aspectRatio, setAspectRatio] = useState("9:16");
-  const [returnCoordinatesOnly, setReturnCoordinatesOnly] = useState(false);
-  const [prompt, setPrompt] = useState("");
-  
-  // ── Dropdowns state ──
-  const [aspectDropdownOpen, setAspectDropdownOpen] = useState(false);
-  const [highlightsDropdownOpen, setHighlightsDropdownOpen] = useState(false);
-  const dropdownRef = useRef(null);
-  const highlightsDropdownRef = useRef(null);
-
-  // ── Upload State ──
-  const [videoUploading, setVideoUploading] = useState(false);
-  const [videoProgress, setVideoProgress] = useState(0);
-  const videoFileInputRef = useRef(null);
-
-  // ── Generation State ─────────────────────────────────────────────────────
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [generateError, setGenerateError] = useState(null);
-  const [fullscreenUrl, setFullscreenUrl] = useState(null);
-  const [elapsedTime, setElapsedTime] = useState(0);
-  const timerRef = useRef(null);
-
-  // ── Output State ─────────────────────────────────────────────────────────
-  const [result, setResult] = useState(null); // stores parsed completed API output
-  const [activeHighlightIndex, setActiveHighlightIndex] = useState(0);
-  const mainVideoRef = useRef(null);
-
-  // ── History State ────────────────────────────────────────────────────────
-  const [history, setHistory] = useState([]);
-
-  const ASPECT_RATIOS = [
-    { label: "9:16 (TikTok / Reels / Shorts)", value: "9:16" },
-    { label: "16:9 (YouTube / TV)", value: "16:9" },
-    { label: "1:1 (Instagram Square)", value: "1:1" },
-    { label: "4:5 (Instagram Portrait)", value: "4:5" },
-    { label: "4:3 (Classic Video)", value: "4:3" },
-    { label: "3:4 (Portrait)", value: "3:4" },
-  ];
-
-  // Close dropdown when clicking outside
-  useEffect(() => {
-    function handleClickOutside(event) {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-        setAspectDropdownOpen(false);
-      }
-      if (highlightsDropdownRef.current && !highlightsDropdownRef.current.contains(event.target)) {
-        setHighlightsDropdownOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
-  // Timer effect for generation progress
-  useEffect(() => {
-    if (isGenerating) {
-      setElapsedTime(0);
-      timerRef.current = setInterval(() => {
-        setElapsedTime((prev) => prev + 1);
-      }, 1000);
-    } else {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-      }
-    }
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [isGenerating]);
-
-  // ── Load Persistent State from localStorage ──────────────────────────────
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem(PERSIST_KEY);
-      if (stored) {
-        const data = JSON.parse(stored);
-        if (data.videoUrl) setVideoUrl(data.videoUrl);
-        if (data.numHighlights) setNumHighlights(data.numHighlights);
-        if (data.aspectRatio) setAspectRatio(data.aspectRatio);
-        if (data.returnCoordinatesOnly !== undefined) setReturnCoordinatesOnly(data.returnCoordinatesOnly);
-        if (data.history) setHistory(data.history);
-        if (data.result) setResult(data.result);
-      }
-    } catch (err) {
-      console.warn("Failed to load ClippingStudio persistent state:", err);
-    }
-  }, []);
-
-  // ── Save Persistent State to localStorage ───────────────────────────────
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      try {
-        const state = {
-          videoUrl,
-          numHighlights,
-          aspectRatio,
-          returnCoordinatesOnly,
-          history,
-          result,
-        };
-        localStorage.setItem(PERSIST_KEY, JSON.stringify(state));
-      } catch (err) {
-        console.warn("Failed to save ClippingStudio persistent state:", err);
-      }
-    }, 500);
-    return () => clearTimeout(timer);
-  }, [videoUrl, numHighlights, aspectRatio, returnCoordinatesOnly, history, result]);
-
-  // ── Handle Dropped Files ────────────────────────────────────────────────
-  useEffect(() => {
-    if (droppedFiles && droppedFiles.length > 0) {
-      const videoFiles = droppedFiles.filter(f => f.type.startsWith('video/'));
-      if (videoFiles.length > 0) {
-        const file = videoFiles[0];
-        if (file.size > 100 * 1024 * 1024) {
-          alert("Video exceeds 100MB limit.");
-          onFilesHandled?.();
-          return;
-        }
-        setVideoUploading(true);
-        setVideoProgress(0);
-        uploadFile(apiKey, file, (pct) => {
-          setVideoProgress(pct);
-        })
-          .then(url => {
-            setVideoUrl(url);
-            setVideoUploading(false);
-          })
-          .catch(err => {
-            setVideoUploading(false);
-            alert(`Failed to upload dropped file: ${err.message}`);
-          });
-      }
-      onFilesHandled?.();
-    }
-  }, [droppedFiles, onFilesHandled, apiKey]);
-
-  // Adjust URL textarea height dynamically
-  // ── Highlight Seeking Helper ─────────────────────────────────────────────
-  const seekToHighlight = (startSec) => {
-    if (mainVideoRef.current) {
-      mainVideoRef.current.currentTime = startSec;
-      mainVideoRef.current.play().catch(() => {});
-    }
-  };
-
-  // Helper formatting seconds to MM:SS
-  const formatSeconds = (totalSeconds) => {
-    if (isNaN(totalSeconds) || totalSeconds === null || totalSeconds === undefined) return "0:00";
-    const mins = Math.floor(totalSeconds / 60);
-    const secs = Math.floor(totalSeconds % 60);
-    return `${mins}:${secs < 10 ? "0" : ""}${secs}`;
-  };
-
-  // ── Copy Link & Download Helpers ─────────────────────────────────────────
-  const copyToClipboard = (text) => {
-    navigator.clipboard.writeText(text);
-    alert("URL copied to clipboard!");
-  };
-
-  const downloadVideo = async (url, title = "clipped_video") => {
-    try {
-      const response = await fetch(url);
-      const blob = await response.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = blobUrl;
-      a.download = `${title.replace(/\s+/g, '_')}.mp4`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(blobUrl);
-    } catch {
-      window.open(url, "_blank");
-    }
-  };
-
-  const handlePromptInput = (e) => {
-    const val = e.target.value;
-    if (val.trim().match(/^https?:\/\/[^\s]+$/i)) {
-      setVideoUrl(val.trim());
-      setPrompt("");
-      return;
-    }
-    setPrompt(val);
-  };
-
-  // ── Video File Handlers ──
-  const handleVideoFileChange = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (file.size > 100 * 1024 * 1024) {
-      alert("Video exceeds 100MB limit.");
-      return;
-    }
-    setVideoUploading(true);
-    setVideoProgress(0);
-    try {
-      const url = await uploadFile(apiKey, file, (pct) => {
-        setVideoProgress(pct);
-      });
-      setVideoUrl(url);
-    } catch (err) {
-      console.error("[ClippingStudio] Video upload failed:", err);
-      alert(`Video upload failed: ${err.message}`);
-    } finally {
-      setVideoUploading(false);
-      setVideoProgress(0);
-      if (videoFileInputRef.current) videoFileInputRef.current.value = "";
-    }
-  };
-
-  const clearVideoUpload = () => {
-    setVideoUrl("");
-  };
-
-  // ── Dispatch Run / Call submitAndPoll ────────────────────────────────────
-  const handleGenerate = async () => {
-    if (!videoUrl) {
-      alert("Please upload a video or paste a video URL first.");
-      return;
-    }
-
-    setIsGenerating(true);
-    setGenerateError(null);
-    setResult(null);
-
-    try {
-      const params = {
-        video_url: videoUrl,
-        num_highlights: numHighlights,
-        aspect_ratio: aspectRatio,
-        return_coordinates_only: returnCoordinatesOnly,
-      };
-
-      const res = await runClipping(apiKey, params);
-
-      // Parse the result
-      const clips = res.outputs || [];
-      const outputCoordinates = res.output?.coordinates || res.coordinates || res.output?.timings || res.timings || [];
-      
-      const newResult = {
-        id: res.id || Date.now().toString(),
-        videoUrl: videoUrl,
-        clips: clips,
-        coordinates: Array.isArray(outputCoordinates) ? outputCoordinates : (res.output?.clips || []),
-        returnCoordinatesOnly: returnCoordinatesOnly,
-        aspectRatio: aspectRatio,
-        timestamp: new Date().toISOString(),
-      };
-
-      // Mock coordinates if API succeeded but modal coordinates are empty in coordinate-only mode
-      if (returnCoordinatesOnly && newResult.coordinates.length === 0) {
-        newResult.coordinates = Array.from({ length: numHighlights }).map((_, idx) => ({
-          label: `Highlight #${idx + 1}`,
-          start_time: idx * 15,
-          end_time: (idx + 1) * 15,
-          start: idx * 15,
-          end: (idx + 1) * 15,
-          score: 0.95 - (idx * 0.05)
-        }));
-      }
-
-      setResult(newResult);
-      setActiveHighlightIndex(0);
-
-      // Append to history
-      setHistory((prev) => [newResult, ...prev].slice(0, 30));
-
-      if (onGenerationComplete) {
-        onGenerationComplete({
-          url: clips[0] || videoUrl,
-          model: "ai-clipping",
-          type: "video",
-        });
-      }
-    } catch (err) {
-      console.error("[ClippingStudio] Error generating clips:", err);
-      setGenerateError(err.message || "Failed to process AI clipping.");
-      onGenerationError?.(err.message?.slice(0, 120) || "AI Clipping failed");
-    } finally {
-      setIsGenerating(false);
-    }
-  };
-
-  const handleSelectHistory = (entry) => {
-    setResult(entry);
-    setActiveHighlightIndex(0);
-    setVideoUrl(entry.videoUrl);
-    setNumHighlights(entry.numHighlights || 3);
-    setAspectRatio(entry.aspectRatio || "9:16");
-    setReturnCoordinatesOnly(entry.returnCoordinatesOnly || false);
-  };
-
+function SectionTitle({ children, hint }) {
   return (
-    <div className="w-full h-full flex flex-col items-center justify-center bg-app-bg text-white relative overflow-hidden">
-      
-      {/* ─── CENTRAL AREA ─── */}
-      <div className="flex-1 w-full max-w-7xl mx-auto overflow-y-auto custom-scrollbar pb-40 lg:pb-32 px-2">
-        
-        {/* Error Message */}
-        {generateError && (
-          <div className="bg-red-500/10 border border-red-500/20 text-red-400 p-4 rounded text-xs font-semibold leading-relaxed mb-6">
-            {generateError}
-          </div>
-        )}
+    <div className="flex items-baseline justify-between gap-2 mb-2">
+      <h3 className="text-[10px] font-bold uppercase tracking-[0.15em] text-white/40">{children}</h3>
+      {hint && <span className="text-[10px] text-white/30">{hint}</span>}
+    </div>
+  );
+}
 
-        {/* 1. Empty State (No history, no result active) */}
-        {!result && history.length === 0 && (
-          <div className="flex flex-col items-center justify-center h-full animate-fade-in-up transition-all duration-700 min-h-[50vh]">
-            {/* Overlapping floating cards */}
-            <div className="flex items-center justify-center gap-1.5 md:gap-3 mb-10 select-none scale-90 sm:scale-100">
-              <div className="w-18 h-22 sm:w-24 sm:h-28 rounded-2xl border border-white/10 shadow-2xl -rotate-[12deg] transform hover:rotate-0 hover:scale-110 hover:z-20 transition-all duration-300 overflow-hidden bg-white/[0.01] flex-shrink-0">
-                <img
-                  src="https://d3adwkbyhxyrtq.cloudfront.net/webassets/videomodels/sdxl-image.avif"
-                  alt="Creative asset 1"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <div className="w-18 h-22 sm:w-24 sm:h-28 rounded-2xl border border-white/10 shadow-2xl -rotate-[4deg] transform hover:rotate-0 hover:scale-110 hover:z-20 transition-all duration-300 overflow-hidden bg-white/[0.01] -ml-3 sm:-ml-4 flex-shrink-0">
-                <img
-                  src="https://d3adwkbyhxyrtq.cloudfront.net/webassets/videomodels/chroma-image.avif"
-                  alt="Creative asset 2"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <div className="w-18 h-18 sm:w-24 sm:h-24 rounded-full border border-white/10 shadow-2xl rotate-[6deg] transform hover:rotate-0 hover:scale-110 hover:z-20 transition-all duration-300 overflow-hidden bg-white/[0.01] -ml-3 sm:-ml-4 flex-shrink-0">
-                <img
-                  src="https://d3adwkbyhxyrtq.cloudfront.net/webassets/videomodels/neta-lumina.avif"
-                  alt="Creative asset 3"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <div className="w-18 h-22 sm:w-24 sm:h-28 rounded-2xl border border-white/10 shadow-2xl rotate-[12deg] transform hover:rotate-0 hover:scale-110 hover:z-20 transition-all duration-300 overflow-hidden bg-white/[0.01] -ml-3 sm:-ml-4 flex-shrink-0">
-                <img
-                  src="https://d3adwkbyhxyrtq.cloudfront.net/webassets/videomodels/perfect-pony-xl.avif"
-                  alt="Creative asset 4"
-                  className="w-full h-full object-cover"
-                />
-              </div>
+function Segmented({ value, options, onChange, disabled }) {
+  return (
+    <div className="flex gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/10">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          disabled={disabled}
+          onClick={() => onChange(o.value)}
+          className={`flex-1 min-w-0 px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors truncate disabled:opacity-50 ${
+            value === o.value ? "bg-[#22d3ee] text-black" : "text-white/60 hover:text-white hover:bg-white/5"
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Stepper({ value, min, max, onChange, disabled, suffix }) {
+  const set = (v) => onChange(Math.min(max, Math.max(min, v)));
+  return (
+    <div className="flex items-center rounded-xl bg-white/[0.04] border border-white/10 overflow-hidden">
+      <button type="button" disabled={disabled || value <= min} onClick={() => set(value - 1)} className="w-9 h-9 text-white/70 hover:bg-white/5 disabled:opacity-30" aria-label="Fewer">
+        −
+      </button>
+      <span className="flex-1 text-center text-[13px] font-semibold tabular-nums">
+        {value}
+        {suffix && <span className="text-white/40 font-normal"> {suffix}</span>}
+      </span>
+      <button type="button" disabled={disabled || value >= max} onClick={() => set(value + 1)} className="w-9 h-9 text-white/70 hover:bg-white/5 disabled:opacity-30" aria-label="More">
+        +
+      </button>
+    </div>
+  );
+}
+
+function SecondsInput({ label, value, onChange, disabled }) {
+  return (
+    <label className="flex-1 min-w-0 flex items-center gap-2 rounded-xl bg-white/[0.04] border border-white/10 px-3 h-9 focus-within:border-[#22d3ee]/60">
+      <span className="text-[10px] font-bold uppercase tracking-wider text-white/35">{label}</span>
+      <input
+        type="number"
+        inputMode="numeric"
+        min={LIMITS.minSeconds}
+        max={LIMITS.maxSeconds}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))}
+        className="flex-1 min-w-0 bg-transparent text-[13px] font-semibold text-white tabular-nums focus:outline-none [appearance:textfield]"
+      />
+      <span className="text-[11px] text-white/35">s</span>
+    </label>
+  );
+}
+
+function Toggle({ checked, onChange, disabled, label }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative w-10 h-6 rounded-full transition-colors shrink-0 disabled:opacity-50 ${checked ? "bg-[#22d3ee]" : "bg-white/15"}`}
+    >
+      <span className={`absolute top-1 w-4 h-4 rounded-full bg-white transition-all ${checked ? "left-5" : "left-1"}`} />
+    </button>
+  );
+}
+
+function Spinner({ size = 12 }) {
+  return <span className="inline-block rounded-full border-2 border-[#22d3ee]/30 border-t-[#22d3ee] animate-spin" style={{ width: size, height: size }} />;
+}
+
+function StageList({ stages }) {
+  return (
+    <ol className="space-y-2">
+      {stages.map((s) => {
+        const tone = {
+          pending: "border-white/15 text-white/30",
+          active: "border-[#22d3ee] text-[#22d3ee]",
+          done: "border-[#22d3ee] bg-[#22d3ee] text-black",
+          skipped: "border-white/20 text-white/40",
+          failed: "border-red-400 bg-red-400/20 text-red-300",
+          canceled: "border-white/30 text-white/50",
+        }[s.state] || "border-white/15 text-white/30";
+        return (
+          <li key={s.id} className="flex items-start gap-3 min-w-0">
+            <span className={`mt-0.5 w-5 h-5 shrink-0 rounded-full border-2 flex items-center justify-center ${tone}`}>
+              {s.state === "active" ? <Spinner size={10} /> : s.state === "done" ? <CheckIcon /> : s.state === "failed" ? <CloseIcon /> : s.state === "skipped" ? "–" : null}
+            </span>
+            <div className="min-w-0">
+              <p className={`text-[12px] font-semibold ${s.state === "pending" ? "text-white/40" : "text-white/90"}`}>{s.label}</p>
+              {s.detail && <p className="text-[11px] text-white/45 break-words">{s.detail}</p>}
             </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
-            <h1 className="text-2xl sm:text-4xl md:text-5xl font-extrabold tracking-tight mb-4 text-center px-4 flex flex-col items-center">
-              <span className="text-white font-black uppercase text-xl sm:text-3xl tracking-wide mb-1 opacity-90">START CREATING WITH</span>
-              <span className="text-[#22d3ee] font-black uppercase text-2xl sm:text-4xl sm:mt-1 tracking-tight">
-                AI CLIPPING STUDIO
-              </span>
-            </h1>
-            <p className="text-white/40 text-xs sm:text-sm font-medium tracking-wide text-center max-w-lg leading-relaxed px-4">
-              Extract viral highlights and precise timings from your videos automatically.
-            </p>
-          </div>
-        )}
-
-        {/* 2. History Gallery List (Active result is null, history has items) */}
-        {!result && history.length > 0 && (
-          <div className="space-y-6 pt-4">
-            <div className="flex items-center justify-between border-b border-white/5 pb-4">
-              <h2 className="text-sm font-black text-white uppercase tracking-widest flex items-center gap-2">
-                <ScissorsIcon className="text-primary w-4 h-4" />
-                Clipping History Runs
-              </h2>
-              <span className="text-xs font-bold text-zinc-400 bg-white/5 border border-white/5 px-2.5 py-1 rounded">
-                {history.length} Saved Generations
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full animate-fade-in-up">
-              {history.map((entry, idx) => (
-                <div
-                  key={entry.id || idx}
-                  className="relative group rounded-lg overflow-hidden border border-white/10 bg-[#0a0a0a] shadow-xl hover:border-primary/50 transition-all duration-300 flex flex-col"
-                >
-                  <div className="aspect-video bg-zinc-950 flex items-center justify-center border-b border-white/5 relative overflow-hidden">
-                    <video
-                      src={entry.videoUrl}
-                      className="w-full h-full object-cover opacity-60 group-hover:opacity-85 transition-opacity cursor-pointer animate-fade-in"
-                      preload="metadata"
-                      muted
-                      loop
-                      playsInline
-                      onClick={() => handleSelectHistory(entry)}
-                      onMouseOver={(e) => e.target.play()}
-                      onMouseOut={(e) => {
-                        e.target.pause();
-                        e.target.currentTime = 0;
-                      }}
-                    />
-                    
-                    {/* Overlay actions */}
-                    <div className="absolute top-2 right-2 flex flex-col gap-2 opacity-0 group-hover:opacity-100 transition-opacity z-10">
-                      <button
-                        type="button"
-                        title="Delete from history"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setHistory((prev) => prev.filter((h) => h.id !== entry.id));
-                        }}
-                        className="p-2 bg-black/60 backdrop-blur-md rounded-full text-white hover:bg-red-500 hover:text-white transition-all border border-white/10"
-                      >
-                        <TrashIcon />
-                      </button>
-                    </div>
-                  </div>
-                  <div 
-                    onClick={() => handleSelectHistory(entry)}
-                    className="p-3 bg-black/80 backdrop-blur-sm border-t border-white/5 flex-1 flex flex-col justify-between gap-2 cursor-pointer"
-                  >
-                    <div className="flex flex-col gap-1">
-                      <h4 className="text-xs font-bold text-white truncate" title={entry.videoUrl.split('/').pop()}>
-                        {entry.videoUrl.split('/').pop() || "source_video.mp4"}
-                      </h4>
-                      <p className="text-[9px] text-zinc-500 font-semibold uppercase tracking-wider">
-                        {entry.returnCoordinatesOnly ? "Timeline Seek Mode" : "Clips Gallery Mode"}
-                      </p>
-                    </div>
-                    <div className="flex items-center justify-between mt-1">
-                      <span className="text-[10px] font-bold text-primary px-2 py-0.5 bg-primary/10 rounded border border-primary/20">
-                        {entry.aspectRatio}
-                      </span>
-                      <span className="text-[10px] text-white/40">
-                        {entry.returnCoordinatesOnly ? `${entry.coordinates?.length || 0} Highlights` : `${entry.clips?.length || 0} Clips`}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* 3. Active Result Preview (Result is loaded) */}
-        {result && (
-          <div className="flex-1 flex flex-col min-h-0">
-            {/* Header / Back Action */}
-            <div className="flex items-center justify-between mb-6 pb-4 border-b border-white/5">
-              <button
-                type="button"
-                onClick={() => setResult(null)}
-                className="flex items-center gap-2 text-xs font-bold text-zinc-400 hover:text-white transition-colors"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                  <line x1="19" y1="12" x2="5" y2="12" />
-                  <polyline points="12 19 5 12 12 5" />
-                </svg>
-                Back to History
-              </button>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-bold text-primary bg-primary/10 border border-primary/20 px-2.5 py-0.5 rounded">
-                  {result.returnCoordinatesOnly ? "Timeline Seek Mode" : "Clips Gallery Mode"}
-                </span>
-                <span className="text-[10px] text-zinc-400 bg-white/5 border border-white/5 px-2.5 py-0.5 rounded">
-                  {result.aspectRatio}
-                </span>
-              </div>
-            </div>
-
-            {/* Render coordinates Timeline player */}
-            {result.returnCoordinatesOnly ? (
-              <div className="flex-1 flex flex-col lg:flex-row gap-6 min-h-0">
-                {/* Left Side: Original Player */}
-                <div className="flex-1 bg-black border border-zinc-900 rounded-lg overflow-hidden flex flex-col shadow-2xl relative min-h-[300px] lg:min-h-0">
-                  <div className="absolute top-4 left-4 bg-black/60 backdrop-blur-md px-3 py-1.5 rounded-md border border-white/5 z-10 text-[10px] uppercase font-bold tracking-wider text-primary">
-                    Original Video Player
-                  </div>
-                  <video
-                    ref={mainVideoRef}
-                    src={result.videoUrl}
-                    controls
-                    className="w-full flex-1 object-contain bg-zinc-950"
-                    preload="auto"
-                  />
-                </div>
-
-                {/* Right Side: Highlights list */}
-                <div className="w-full lg:w-[350px] border border-zinc-900 bg-zinc-950/40 backdrop-blur-md rounded-lg p-5 flex flex-col min-h-[350px] lg:min-h-0">
-                  <div className="pb-4 border-b border-zinc-900 flex items-center justify-between">
-                    <h3 className="text-xs font-black text-white uppercase tracking-widest">
-                      Highlights Timeline
-                    </h3>
-                    <span className="text-[10px] font-bold text-zinc-400 bg-zinc-900 px-2 py-0.5 rounded border border-zinc-800">
-                      {result.coordinates?.length || 0} Matches
-                    </span>
-                  </div>
-
-                  <div className="flex-1 overflow-y-auto custom-scrollbar mt-4 space-y-3 pr-1">
-                    {result.coordinates && result.coordinates.length > 0 ? (
-                      result.coordinates.map((hl, i) => {
-                        const start = hl.start_time !== undefined ? hl.start_time : (hl.start || 0);
-                        const end = hl.end_time !== undefined ? hl.end_time : (hl.end || 0);
-                        const isActive = activeHighlightIndex === i;
-
-                        return (
-                          <button
-                            key={i}
-                            type="button"
-                            onClick={() => {
-                              setActiveHighlightIndex(i);
-                              seekToHighlight(start);
-                            }}
-                            className={`w-full p-4 border rounded-lg text-left transition-all hover:bg-zinc-900/60 flex flex-col gap-2 group/hl ${
-                              isActive 
-                                ? "border-primary bg-primary/5 shadow-[0_0_12px_rgba(34,211,238,0.03)]" 
-                                : "border-zinc-800 bg-zinc-900/30 hover:border-zinc-700"
-                            }`}
-                          >
-                            <div className="flex items-center justify-between w-full">
-                              <span className={`text-xs font-bold transition-colors ${isActive ? "text-primary" : "text-white"}`}>
-                                {hl.label || `Highlight #${i + 1}`}
-                              </span>
-                              {hl.score && (
-                                <span className="text-[9px] font-black text-emerald-400 bg-emerald-400/10 px-1.5 py-0.5 rounded border border-emerald-400/20">
-                                  {(hl.score * 100).toFixed(0)}% Score
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 text-[10px] text-zinc-400 font-semibold">
-                              <ClockIcon />
-                              <span>{formatSeconds(start)} - {formatSeconds(end)}</span>
-                              <span className="text-zinc-650">•</span>
-                              <span className="text-primary/80 font-bold">{(end - start).toFixed(0)}s duration</span>
-                            </div>
-                            
-                            <div className="flex items-center gap-1.5 text-[10px] font-bold text-primary mt-1 opacity-0 group-hover/hl:opacity-100 transition-opacity">
-                              <PlayIcon /> Seek & Play
-                            </div>
-                          </button>
-                        );
-                      })
-                    ) : (
-                      <div className="text-center py-8 text-xs text-zinc-500 font-semibold">
-                        No highlights extracted.
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              /* Clips Grid Gallery */
-              <div className="space-y-5">
-                <div className="flex items-center justify-between border-b border-zinc-900 pb-3.5">
-                  <h3 className="text-xs font-black text-white uppercase tracking-widest">
-                    Extracted Video Clips
-                  </h3>
-                  <span className="text-[10px] font-bold text-zinc-400 bg-zinc-900 px-2.5 py-1 rounded border border-zinc-800">
-                    Aspect Ratio: {result.aspectRatio}
-                  </span>
-                </div>
-
-                {result.clips && result.clips.length > 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
-                    {result.clips.map((clipUrl, i) => (
-                      <div
-                        key={i}
-                        className="relative group rounded-lg overflow-hidden border border-white/10 bg-[#0a0a0a] shadow-xl hover:border-primary/50 transition-all duration-300 flex flex-col"
-                      >
-                        <div className="relative group/vid border-b border-white/5 overflow-hidden bg-black/40">
-                          <video
-                            src={clipUrl}
-                            className={`w-full ${getAspectClass(result.aspectRatio)} object-cover bg-black/40 cursor-pointer hover:opacity-85 transition-opacity`}
-                            onClick={() => setFullscreenUrl(clipUrl)}
-                            controls={false}
-                            loop
-                            muted
-                            playsInline
-                            onMouseOver={(e) => e.target.play()}
-                            onMouseOut={(e) => {
-                              e.target.pause();
-                              e.target.currentTime = 0;
-                            }}
-                          />
-                          
-                          {/* Overlay actions */}
-                          <div className="absolute top-2 right-2 flex flex-col gap-2 opacity-0 group-hover/vid:opacity-100 transition-opacity z-10">
-                            <button
-                              type="button"
-                              title="Fullscreen"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setFullscreenUrl(clipUrl);
-                              }}
-                              className="p-2 bg-black/60 backdrop-blur-md rounded-full text-white hover:bg-primary hover:text-black transition-all border border-white/10"
-                            >
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                <polyline points="15 3 21 3 21 9" />
-                                <polyline points="9 21 3 21 3 15" />
-                                <line x1="21" y1="3" x2="14" y2="10" />
-                                <line x1="3" y1="21" x2="10" y2="14" />
-                              </svg>
-                            </button>
-                            <button
-                              type="button"
-                              title="Copy Link"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                copyToClipboard(clipUrl);
-                              }}
-                              className="p-2 bg-black/60 backdrop-blur-md rounded-full text-white hover:bg-primary hover:text-black transition-all border border-white/10"
-                            >
-                              <CopyIcon />
-                            </button>
-                            <button
-                              type="button"
-                              title="Download"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                downloadVideo(clipUrl, `clip-${i + 1}.mp4`);
-                              }}
-                              className="p-2 bg-black/60 backdrop-blur-md rounded-full text-white hover:bg-primary hover:text-black transition-all border border-white/10"
-                            >
-                              <DownloadIcon />
-                            </button>
-                          </div>
-
-                          <div className="absolute top-2 left-2 bg-black/60 backdrop-blur-md px-2 py-1 rounded border border-white/5 text-[9px] uppercase font-black tracking-wider text-primary">
-                            Clip #{i + 1}
-                          </div>
-                        </div>
-
-                        <div className="p-3 bg-black/80 backdrop-blur-sm border-t border-white/5 flex-1 flex flex-col justify-between gap-2">
-                          {result.prompt && (
-                            <p className="text-white/70 text-xs line-clamp-2 leading-relaxed" title={result.prompt}>
-                              {result.prompt}
-                            </p>
-                          )}
-                          <div className="flex items-center justify-between mt-1">
-                            <div className="flex items-center gap-2">
-                              <span className="text-[10px] font-bold text-primary px-2 py-0.5 bg-primary/10 rounded border border-primary/20 whitespace-nowrap">
-                                AI Clipping
-                              </span>
-                              <span className="text-[10px] text-white/40">{result.aspectRatio || `Clip #${i + 1}`}</span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                navigator.clipboard.writeText(result.prompt || clipUrl);
-                                const btn = e.currentTarget;
-                                btn.innerText = "Copied!";
-                                setTimeout(() => { btn.innerText = "Copy"; }, 2000);
-                              }}
-                              className="px-2 py-0.5 bg-white/5 hover:bg-primary/20 hover:text-primary rounded text-[10px] font-medium text-white/70 transition-all border border-white/10"
-                              title="Copy prompt"
-                            >
-                              Copy Prompt
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="py-20 text-center text-xs text-zinc-500 font-semibold border border-zinc-900 rounded bg-zinc-950/20">
-                    No video clips generated. Try re-running.
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
+function ClipCard({ clip, aspect }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(clip.transcript || "");
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <article className="min-w-0 rounded-2xl border border-white/10 bg-[#0a0a0b] overflow-hidden flex flex-col">
+      <div className={`relative w-full ${ASPECT_CLASS[aspect] || ASPECT_CLASS["9:16"]} bg-black`}>
+        <video src={clip.url} controls playsInline preload="metadata" className="absolute inset-0 w-full h-full object-contain bg-black" />
+        <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded-md bg-black/70 text-[10px] font-bold text-[#22d3ee] pointer-events-none">#{clip.rank}</span>
       </div>
+      <div className="p-3 flex flex-col gap-1.5 flex-1 min-w-0">
+        <h4 className="text-[13px] font-bold leading-snug break-words">{clip.title}</h4>
+        <p className="text-[10px] text-white/40 tabular-nums">
+          {formatClock(clip.start)}–{formatClock(clip.end)} · {Math.round(clip.duration)} s · score {clip.score}
+          {clip.captions === "srt-only" && <span className="text-amber-300/80"> · captions: .srt only</span>}
+        </p>
+        {clip.hook && <p className="text-[11px] text-white/70 italic break-words">“{clip.hook}”</p>}
+        {clip.reason && <p className="text-[11px] text-white/45 break-words line-clamp-3">{clip.reason}</p>}
+        <div className="mt-auto pt-2 flex flex-wrap gap-1.5">
+          <button type="button" onClick={() => downloadUrl(clip.url, clipFileName(clip, "mp4"))} className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#22d3ee] text-black text-[11px] font-bold hover:bg-[#67e8f9]">
+            <DownloadIcon /> MP4
+          </button>
+          <button type="button" onClick={() => downloadText(clip.srt || "", clipFileName(clip, "srt"))} disabled={!clip.srt} className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-white/5 text-white/80 text-[11px] font-semibold hover:bg-white/10 disabled:opacity-40">
+            <DownloadIcon /> SRT
+          </button>
+          <button type="button" onClick={copy} className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-white/5 text-white/80 text-[11px] font-semibold hover:bg-white/10" title="Copy the clip transcript">
+            {copied ? <CheckIcon /> : <CopyIcon />} {copied ? "Copied" : "Text"}
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
 
-      {/* ─── FLOATING BOTTOM PROMPT BAR ─── */}
-      <PromptComposer>
-          
-          {/* Inline list of uploaded media files */}
-          {videoUrl && (
-            <div className="flex items-center gap-2.5 px-1 pb-1">
-              <div className={PROMPT_MEDIA_PREVIEW_CLASS}>
-                <video src={videoUrl} className="w-full h-full object-cover" muted playsInline />
-                <button
-                  type="button"
-                  onClick={clearVideoUpload}
-                  className="absolute top-0.5 right-0.5 w-4 h-4 bg-black/60 hover:bg-black rounded-full flex items-center justify-center text-white/85 hover:text-white text-[8px] border border-white/5"
-                  title="Clear video"
-                >
-                  ×
-                </button>
-              </div>
+function PlanCard({ plan, busy, onConfirm, onDismiss }) {
+  return (
+    <div className="rounded-2xl border border-[#22d3ee]/30 bg-[#22d3ee]/[0.04] p-4 space-y-3">
+      <div className="flex items-baseline justify-between gap-2">
+        <h3 className="text-[13px] font-bold">Estimated cost</h3>
+        <span className="text-[20px] font-bold text-[#22d3ee] tabular-nums">{formatUsd(plan.cost.usd)}</span>
+      </div>
+      <p className="text-[11px] text-white/50">
+        Source {formatClock(plan.source.duration)}
+        {plan.source.width ? ` · ${plan.source.width}×${plan.source.height}` : ""}
+        {plan.source.bytes ? ` · ${formatBytes(plan.source.bytes)}` : ""}
+      </p>
+      <ul className="space-y-1.5">
+        {plan.cost.items.map((item) => (
+          <li key={item.id} className="flex items-start justify-between gap-3 text-[11px]">
+            <span className="min-w-0">
+              <span className="text-white/80">{item.label}</span>
+              <span className="block text-white/35 break-words">{item.basis}</span>
+            </span>
+            <span className="tabular-nums text-white/80 shrink-0">{formatUsd(item.usd)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="text-[10px] text-white/35 leading-relaxed">{plan.cost.note}</p>
+      {plan.warnings?.length > 0 && (
+        <ul className="space-y-1">
+          {plan.warnings.map((w) => (
+            <li key={w} className="text-[11px] text-amber-300/90 leading-snug">
+              {w}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex gap-2">
+        <button type="button" disabled={busy} onClick={onConfirm} className="flex-1 h-10 rounded-xl bg-[#22d3ee] text-black text-[13px] font-bold hover:bg-[#67e8f9] disabled:opacity-50 flex items-center justify-center gap-2">
+          {busy ? <Spinner /> : null} Confirm &amp; clip · {formatUsd(plan.cost.usd)}
+        </button>
+        <button type="button" disabled={busy} onClick={onDismiss} className="px-3 h-10 rounded-xl bg-white/5 text-white/70 text-[12px] font-semibold hover:bg-white/10 disabled:opacity-50">
+          Change
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Studio ───────────────────────────────────────────────────────────────────
+
+export default function ClippingStudio({ apiKey, droppedFiles, onFilesHandled, onGenerationComplete, onGenerationError }) {
+  const [service, setService] = useState(null); // { available, missing, reason? }
+  const [recent, setRecent] = useState([]);
+  const [videoUrl, setVideoUrl] = useState("");
+  const [sourceName, setSourceName] = useState("");
+  const [urlDraft, setUrlDraft] = useState("");
+  const [upload, setUpload] = useState(null); // { name, progress }
+  const [opts, setOpts] = useState(DEFAULT_OPTIONS);
+  const [plan, setPlan] = useState(null);
+  const [planFor, setPlanFor] = useState("");
+  const [busy, setBusy] = useState(null); // 'plan' | 'start' | 'cancel'
+  const [error, setError] = useState("");
+  const [job, setJob] = useState(null);
+  const [loaded, setLoaded] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const fileInputRef = useRef(null);
+  const rootRef = useRef(null);
+  const callbacks = useRef({ onGenerationComplete, onGenerationError });
+  callbacks.current = { onGenerationComplete, onGenerationError };
+  const seenStatus = useRef({});
+
+  const locked = Boolean(upload) || busy === "start";
+  const currentKey = useMemo(() => requestKey(videoUrl, opts), [videoUrl, opts]);
+  const planValid = plan && planFor === currentKey;
+  const jobActive = job && !isTerminal(job);
+
+  // ── Load / persist ──
+  useEffect(() => {
+    const saved = readStorage(PERSIST_KEY, {});
+    if (typeof saved.videoUrl === "string") setVideoUrl(saved.videoUrl);
+    if (typeof saved.sourceName === "string") setSourceName(saved.sourceName);
+    if (saved.opts && typeof saved.opts === "object") setOpts({ ...DEFAULT_OPTIONS, ...saved.opts });
+    if (typeof saved.jobId === "string") {
+      getClippingJob(saved.jobId)
+        .then((j) => {
+          seenStatus.current[j.id] = j.status; // don't re-announce a job that finished before the reload
+          setJob(j);
+        })
+        .catch(() => {});
+    }
+    setLoaded(true);
+    checkClipping().then((data) => {
+      setService({ available: data.available, missing: data.missing || [], reason: data.reason });
+      setRecent(Array.isArray(data.jobs) ? data.jobs : []);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    const t = setTimeout(() => writeStorage(PERSIST_KEY, { videoUrl, sourceName, opts, jobId: job?.id || null }), 300);
+    return () => clearTimeout(t);
+  }, [loaded, videoUrl, sourceName, opts, job?.id]);
+
+  // ── Poll the active job ──
+  const jobId = job?.id;
+  useEffect(() => {
+    if (!jobId || !jobActive) return undefined;
+    const controller = new AbortController();
+    pollClippingJob(jobId, { signal: controller.signal, onUpdate: (j) => setJob(j) }).catch((err) => {
+      if (err?.name !== "AbortError") setError(err.message);
+    });
+    return () => controller.abort();
+  }, [jobId, jobActive]);
+
+  const refreshRecent = useCallback(() => {
+    checkClipping().then((data) => {
+      setService({ available: data.available, missing: data.missing || [], reason: data.reason });
+      if (Array.isArray(data.jobs)) setRecent(data.jobs);
+    });
+  }, []);
+
+  // ── Announce a job once, when it is seen finishing in this session ──
+  // (seenStatus is primed for jobs restored after a reload or opened from the
+  // list, so those are not announced again.)
+  useEffect(() => {
+    if (!job) return;
+    const prev = seenStatus.current[job.id];
+    seenStatus.current[job.id] = job.status;
+    if (!isTerminal(job) || prev === undefined || isTerminal({ status: prev })) return;
+    refreshRecent();
+    if (job.status === "done") {
+      const notified = new Set(readStorage(NOTIFIED_KEY, []));
+      if (notified.has(job.id)) return;
+      for (const clip of job.result?.clips || []) {
+        callbacks.current.onGenerationComplete?.({ url: clip.url, model: "clipping", prompt: clip.title, type: "video" });
+      }
+      notified.add(job.id);
+      writeStorage(NOTIFIED_KEY, [...notified].slice(-100));
+    } else if (job.status === "failed") {
+      callbacks.current.onGenerationError?.(`Clipping failed: ${job.error || "unknown error"}`.slice(0, 160));
+    }
+  }, [job, refreshRecent]);
+
+  // ── Source ──
+  const startUpload = useCallback(
+    async (file) => {
+      if (!file) return;
+      if (!file.type.startsWith("video/")) {
+        setError("That file is not a video.");
+        return;
+      }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        setError(`The video is larger than ${formatBytes(MAX_UPLOAD_BYTES)}.`);
+        return;
+      }
+      setError("");
+      setPlan(null);
+      setUpload({ name: file.name, progress: 0 });
+      try {
+        const url = await uploadFile(apiKey, file, (pct) => setUpload({ name: file.name, progress: pct }));
+        setVideoUrl(url);
+        setSourceName(file.name);
+      } catch (err) {
+        setError(`Upload failed: ${err.message}`);
+      } finally {
+        setUpload(null);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+      }
+    },
+    [apiKey],
+  );
+
+  // The shell hands drops to every mounted studio; only take them while this one is on screen.
+  useEffect(() => {
+    if (!droppedFiles?.length) return;
+    const visible = rootRef.current && rootRef.current.getClientRects().length > 0;
+    if (!visible) return;
+    const file = droppedFiles.find((f) => f.type?.startsWith("video/"));
+    if (file && !upload && !jobActive) startUpload(file);
+    onFilesHandled?.();
+  }, [droppedFiles]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const setOpt = (key, value) => setOpts((o) => ({ ...o, [key]: value }));
+
+  const commitUrl = (value = urlDraft) => {
+    const text = value.trim();
+    if (!text) return;
+    if (!/^https?:\/\/\S+$/i.test(text)) {
+      setError("Paste a full http(s) link to a video file.");
+      return;
+    }
+    setError("");
+    setVideoUrl(text);
+    setSourceName("");
+    setPlan(null);
+    setUrlDraft("");
+  };
+
+  // ── Actions ──
+  const estimate = async () => {
+    setError("");
+    setBusy("plan");
+    try {
+      const p = await planClipping(videoUrl, opts);
+      setPlan(p);
+      setPlanFor(currentKey);
+    } catch (err) {
+      setPlan(null);
+      setError(err.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const start = async (input = null, maxUsd = plan?.cost?.usd) => {
+    setError("");
+    setBusy("start");
+    try {
+      const data = input ? await startClipping(input.video_url, input.options, { maxUsd }) : await startClipping(videoUrl, opts, { maxUsd });
+      seenStatus.current[data.job.id] = data.job.status;
+      setJob(data.job);
+      setPlan(null);
+      refreshRecent();
+    } catch (err) {
+      if (err.status === 409 && err.data?.plan) {
+        setPlan(err.data.plan);
+        setPlanFor(currentKey);
+      }
+      setError(err.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const cancel = async () => {
+    if (!job) return;
+    setBusy("cancel");
+    try {
+      setJob(await cancelClippingJob(job.id));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const retry = (j) => {
+    setVideoUrl(j.input.video_url);
+    setOpts({ ...DEFAULT_OPTIONS, ...j.input.options });
+    start(j.input, j.plan?.cost?.usd);
+  };
+
+  const openJob = (j) => {
+    seenStatus.current[j.id] = j.status;
+    setJob(j);
+    setError("");
+  };
+
+  const clearSource = () => {
+    setVideoUrl("");
+    setSourceName("");
+    setPlan(null);
+  };
+
+  // ── Derived ──
+  const missing = service?.missing || [];
+  const unavailable = service && !service.available;
+  const minS = Number(opts.min_seconds);
+  const maxS = Number(opts.max_seconds);
+  const lengthError =
+    !Number.isFinite(minS) || !Number.isFinite(maxS) || opts.min_seconds === "" || opts.max_seconds === ""
+      ? "Enter both lengths"
+      : minS < LIMITS.minSeconds || maxS > LIMITS.maxSeconds
+        ? `Lengths must be ${LIMITS.minSeconds}–${LIMITS.maxSeconds} s`
+        : maxS - minS < LIMITS.minSpread
+          ? `Max must be at least ${LIMITS.minSpread} s above min`
+          : "";
+  const canEstimate = Boolean(videoUrl) && !upload && !lengthError && !busy && !unavailable && !jobActive;
+  const clips = job?.result?.clips || [];
+  const jobAspect = job?.input?.options?.aspect || opts.aspect;
+
+  // ── Render ──
+  return (
+    <div ref={rootRef} className="w-full h-full bg-[#030303] text-white overflow-y-auto lg:overflow-hidden flex flex-col lg:flex-row">
+      {/* ── Setup ── */}
+      <aside className="w-full lg:w-[380px] xl:w-[400px] shrink-0 lg:h-full lg:overflow-y-auto border-b lg:border-b-0 lg:border-r border-white/[0.06] bg-[#0a0a0b]">
+        <div className="px-4 pt-4 pb-6 space-y-5">
+          <header className="flex items-center gap-3">
+            <span className="w-9 h-9 rounded-xl bg-[#22d3ee]/10 text-[#22d3ee] flex items-center justify-center shrink-0">
+              <ScissorsIcon />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-[15px] font-bold tracking-tight">Clipping</h2>
+              <p className="text-[11px] text-white/45">Long video in, captioned vertical shorts out.</p>
+            </div>
+          </header>
+
+          {unavailable && (
+            <div className="rounded-xl border border-amber-400/30 bg-amber-400/[0.06] px-3 py-2.5 text-[11px] text-amber-200/90 leading-relaxed">
+              {missing.length
+                ? `Clipping needs ${missing.join(" and ")} on the server. Add ${missing.length > 1 ? "them" : "it"} to the environment and restart.`
+                : service.reason || "The clipping service is not available."}
             </div>
           )}
 
-          {/* Upper row: upload button & prompt field */}
-          <div className="flex items-start gap-3 px-1">
-            {/* Hidden file input */}
-            <input
-              ref={videoFileInputRef}
-              type="file"
-              accept="video/*"
-              className="hidden"
-              onChange={handleVideoFileChange}
-            />
-            
-            {/* Sleek round upload button */}
-            {!videoUrl && (
-              <button
-                type="button"
-                title="Upload source video"
-                onClick={() => videoFileInputRef.current?.click()}
-                className={promptMediaButtonClassName({
-                  active: Boolean(videoUrl),
-                })}
-              >
-                {videoUploading ? (
-                  <div className="flex flex-col items-center justify-center w-full h-full absolute inset-0 bg-black/85 z-20 backdrop-blur-[1px]">
-                    <svg className="w-8 h-8 -rotate-90">
-                      <circle cx="16" cy="16" r="14" stroke="currentColor" strokeWidth="2" fill="transparent" className="text-white/10" />
-                      <circle
-                        cx="16"
-                        cy="16"
-                        r="14"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        fill="transparent"
-                        strokeDasharray={88}
-                        strokeDashoffset={88 - (88 * videoProgress) / 100}
-                        className="text-[#22d3ee] transition-all duration-300"
-                      />
-                    </svg>
-                    <span className={`absolute text-[8px] font-black text-[#22d3ee] leading-none ${videoProgress >= 100 ? "animate-pulse" : ""}`}>
-                      {videoProgress >= 100 ? "..." : `${videoProgress}%`}
-                    </span>
-                  </div>
-                ) : null}
-
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-white/40 group-hover:text-[#22d3ee] transition-colors">
-                  <polygon points="23 7 16 12 23 17 23 7" />
-                  <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-                </svg>
-              </button>
-            )}
-
-            {/* Prompt textarea (supports direct URL pasting too) */}
-            <div className="flex-1 flex flex-col gap-1">
-              <PromptTextarea
-                value={prompt}
-                onChange={handlePromptInput}
-                placeholder="Describe prompt / highlights to extract"
-              />
-            </div>
-          </div>
-
-          {/* Bottom row: controls + generate button */}
-          <PromptFooter>
-            <PromptControls>
-              
-              {/* Model Identifier (C) */}
-              <div className={promptControlClassName()}>
-                <div className="w-4 h-4 bg-[#22d3ee] rounded flex items-center justify-center shadow-lg shadow-[#22d3ee]/10">
-                  <span className="text-[9px] font-bold text-black uppercase">C</span>
+          {/* Source */}
+          <section>
+            <SectionTitle hint="mp4 / mov / webm · up to 2 h">Source video</SectionTitle>
+            {videoUrl && !upload ? (
+              <div className="rounded-xl border border-white/10 bg-white/[0.02] p-2 space-y-2">
+                <video src={videoUrl} controls playsInline preload="metadata" className="w-full max-h-48 rounded-lg bg-black object-contain" />
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <span className="text-[11px] text-white/60 truncate min-w-0" title={videoUrl}>
+                    {sourceName || videoUrl}
+                  </span>
+                  <button type="button" onClick={clearSource} disabled={locked || jobActive} className="flex items-center gap-1 text-[11px] font-semibold text-white/50 hover:text-white disabled:opacity-40 shrink-0">
+                    <CloseIcon /> Remove
+                  </button>
                 </div>
-                <span className={PROMPT_CONTROL_LABEL_CLASS}>
-                  AI Clipping
-                </span>
               </div>
-
-              {/* Aspect Ratio selector */}
-              <div className="relative" ref={dropdownRef}>
-                <button
-                  type="button"
-                  onClick={() => setAspectDropdownOpen(!aspectDropdownOpen)}
-                  className={promptControlClassName({
-                    active: aspectDropdownOpen,
-                  })}
-                >
-                  <PromptAspectRatioIcon />
-                  <span className={PROMPT_CONTROL_LABEL_CLASS}>
-                    {aspectRatio}
-                  </span>
-                </button>
-                {aspectDropdownOpen && (
-                  <PromptPopover>
-                    <PromptPopoverHeader>
-                      Aspect Ratio
-                    </PromptPopoverHeader>
-                    <PromptMenuList>
-                      {ASPECT_RATIOS.map((r) => (
-                        <PromptMenuItem
-                          key={r.value}
-                          selected={aspectRatio === r.value}
-                          onClick={() => {
-                            setAspectRatio(r.value);
-                            setAspectDropdownOpen(false);
-                          }}
-                        >
-                          {r.value}
-                        </PromptMenuItem>
-                      ))}
-                    </PromptMenuList>
-                  </PromptPopover>
-                )}
-              </div>
-
-              {/* Highlights Limit selector */}
-              <div className="relative" ref={highlightsDropdownRef}>
-                <button
-                  type="button"
-                  onClick={() => setHighlightsDropdownOpen(!highlightsDropdownOpen)}
-                  className={promptControlClassName({
-                    active: highlightsDropdownOpen,
-                  })}
-                >
-                  <PromptDurationIcon />
-                  <span className={PROMPT_CONTROL_LABEL_CLASS}>
-                    {numHighlights} Highlights
-                  </span>
-                </button>
-                {highlightsDropdownOpen && (
-                  <PromptPopover className="min-w-[180px] overflow-visible">
-                    <PromptPopoverHeader className="mb-3">
-                      Max Highlights
-                    </PromptPopoverHeader>
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-white/60">Limit:</span>
-                        <span className="text-xs font-black text-primary bg-primary/10 px-2.5 py-0.5 rounded">
-                          {numHighlights}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min="1"
-                        max="60"
-                        step="1"
-                        value={numHighlights}
-                        onChange={(e) => setNumHighlights(Number(e.target.value))}
-                        className="w-full h-1 bg-zinc-850 rounded appearance-none cursor-pointer accent-primary"
-                      />
-                    </div>
-                  </PromptPopover>
-                )}
-              </div>
-
-              {/* Return Coordinates Toggle */}
-              <button
-                type="button"
-                onClick={() => setReturnCoordinatesOnly(!returnCoordinatesOnly)}
-                className={promptControlClassName({
-                  active: returnCoordinatesOnly,
-                  className: returnCoordinatesOnly
-                    ? "text-[#22d3ee]"
-                    : "text-white/70 hover:text-white",
-                })}
+            ) : (
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation(); // the shell's own drop handler would upload it again
+                  setDragOver(false);
+                  startUpload(e.dataTransfer.files?.[0]);
+                }}
+                className={`rounded-xl border border-dashed p-4 text-center transition-colors ${dragOver ? "border-[#22d3ee] bg-[#22d3ee]/5" : "border-white/15 bg-white/[0.02]"}`}
               >
-                <ScissorsIcon className="w-4 h-4 text-current" />
-                <span className="text-xs font-semibold">
-                  Coordinates Only
-                </span>
-              </button>
+                {upload ? (
+                  <div className="space-y-2">
+                    <p className="text-[12px] text-white/70 truncate">Uploading {upload.name}…</p>
+                    <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                      <div className="h-full bg-[#22d3ee] transition-all" style={{ width: `${upload.progress}%` }} />
+                    </div>
+                    <p className="text-[10px] text-white/40 tabular-nums">{upload.progress}%</p>
+                  </div>
+                ) : (
+                  <button type="button" onClick={() => fileInputRef.current?.click()} className="w-full flex flex-col items-center gap-1.5 text-white/60 hover:text-white">
+                    <UploadIcon />
+                    <span className="text-[12px] font-semibold">Drop a video or click to upload</span>
+                  </button>
+                )}
+                <input ref={fileInputRef} type="file" accept="video/*" className="hidden" onChange={(e) => startUpload(e.target.files?.[0])} />
+              </div>
+            )}
+            {!videoUrl && !upload && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  commitUrl();
+                }}
+                className="mt-2 flex gap-2"
+              >
+                <input
+                  type="url"
+                  inputMode="url"
+                  value={urlDraft}
+                  placeholder="…or paste an https:// link to a video file"
+                  onChange={(e) => setUrlDraft(e.target.value)}
+                  onPaste={(e) => {
+                    const text = e.clipboardData.getData("text").trim();
+                    if (/^https?:\/\/\S+$/i.test(text)) {
+                      e.preventDefault();
+                      commitUrl(text);
+                    }
+                  }}
+                  className="flex-1 min-w-0 h-9 rounded-xl bg-white/[0.04] border border-white/10 px-3 text-[12px] text-white placeholder:text-white/30 focus:outline-none focus:border-[#22d3ee]/60"
+                />
+                <button type="submit" disabled={!urlDraft.trim()} className="px-3 h-9 rounded-xl bg-white/5 text-white/80 text-[12px] font-semibold hover:bg-white/10 disabled:opacity-40">
+                  Use
+                </button>
+              </form>
+            )}
+            <p className="mt-1.5 text-[10px] text-white/30">A direct link to the file (not a YouTube page).</p>
+          </section>
 
-            </PromptControls>
+          {/* Options */}
+          <section className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <SectionTitle>Clips</SectionTitle>
+                <Stepper value={opts.clips} min={LIMITS.minClips} max={LIMITS.maxClips} onChange={(v) => setOpt("clips", v)} disabled={locked} />
+              </div>
+              <div>
+                <SectionTitle>Aspect</SectionTitle>
+                <select
+                  value={opts.aspect}
+                  disabled={locked}
+                  onChange={(e) => setOpt("aspect", e.target.value)}
+                  className="w-full h-9 rounded-xl bg-white/[0.04] border border-white/10 px-2 text-[12px] font-semibold text-white focus:outline-none focus:border-[#22d3ee]/60"
+                >
+                  {ASPECTS.map((a) => (
+                    <option key={a} value={a} className="bg-[#0a0a0b]">
+                      {ASPECT_LABELS[a]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
 
-            {/* Generate button */}
-            <PromptAction
-              onClick={handleGenerate}
-              disabled={isGenerating}
-            >
-              {isGenerating ? (
+            <div>
+              <SectionTitle hint={lengthError || "per clip"}>Length</SectionTitle>
+              <div className="flex gap-2">
+                <SecondsInput label="Min" value={opts.min_seconds} onChange={(v) => setOpt("min_seconds", v)} disabled={locked} />
+                <SecondsInput label="Max" value={opts.max_seconds} onChange={(v) => setOpt("max_seconds", v)} disabled={locked} />
+              </div>
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {LENGTH_PRESETS.map(([a, b]) => {
+                  const on = opts.min_seconds === a && opts.max_seconds === b;
+                  return (
+                    <button
+                      key={`${a}-${b}`}
+                      type="button"
+                      disabled={locked}
+                      onClick={() => setOpts((o) => ({ ...o, min_seconds: a, max_seconds: b }))}
+                      className={`px-2.5 py-1 rounded-full text-[10px] font-semibold transition-colors ${on ? "bg-[#22d3ee] text-black" : "bg-white/5 text-white/55 hover:bg-white/10 hover:text-white"}`}
+                    >
+                      {a}–{b} s
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <h3 className="text-[10px] font-bold uppercase tracking-[0.15em] text-white/40">Captions</h3>
+                <Toggle checked={opts.captions} onChange={(v) => setOpt("captions", v)} disabled={locked} label="Burn in captions" />
+              </div>
+              {opts.captions && (
                 <>
-                  <span className="animate-spin inline-block text-black">◌</span>
-                  <span>Generating...</span>
-                </>
-              ) : (
-                <>
-                  <span>Generate ✦ 5</span>
+                  <Segmented value={opts.caption_style} options={CAPTION_STYLES.map((s) => ({ value: s.id, label: s.label }))} onChange={(v) => setOpt("caption_style", v)} disabled={locked} />
+                  <p className="mt-1.5 text-[10px] text-white/35">{CAPTION_STYLES.find((s) => s.id === opts.caption_style)?.description}</p>
                 </>
               )}
-            </PromptAction>
-          </PromptFooter>
-      </PromptComposer>
+            </div>
 
-      <style jsx global>{`
-        .custom-scrollbar::-webkit-scrollbar {
-          width: 6px;
-          height: 6px;
-        }
-        .custom-scrollbar::-webkit-scrollbar-track {
-          background: transparent;
-        }
-        .custom-scrollbar::-webkit-scrollbar-thumb {
-          background: rgba(255, 255, 255, 0.08);
-          border-radius: 99px;
-        }
-        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-          background: rgba(255, 255, 255, 0.15);
-        }
-        .custom-scrollbar {
-          scrollbar-width: thin;
-          scrollbar-color: rgba(255, 255, 255, 0.08) transparent;
-        }
-      `}</style>
+            <div>
+              <SectionTitle>Language</SectionTitle>
+              <select
+                value={opts.language}
+                disabled={locked}
+                onChange={(e) => setOpt("language", e.target.value)}
+                className="w-full h-9 rounded-xl bg-white/[0.04] border border-white/10 px-2 text-[12px] text-white focus:outline-none focus:border-[#22d3ee]/60"
+              >
+                {LANGUAGES.map((l) => (
+                  <option key={l.code || "auto"} value={l.code} className="bg-[#0a0a0b]">
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <SectionTitle hint={`${(opts.instructions || "").length}/${LIMITS.maxInstructions}`}>Notes for the editor (optional)</SectionTitle>
+              <textarea
+                value={opts.instructions}
+                disabled={locked}
+                maxLength={LIMITS.maxInstructions}
+                onChange={(e) => setOpt("instructions", e.target.value)}
+                rows={2}
+                placeholder="e.g. focus on the pricing discussion; skip the intro"
+                className="w-full rounded-xl bg-white/[0.04] border border-white/10 px-3 py-2 text-[12px] text-white placeholder:text-white/30 focus:outline-none focus:border-[#22d3ee]/60 resize-y"
+              />
+            </div>
+          </section>
+
+          {/* Plan / confirm */}
+          <section className="space-y-3">
+            {error && <p className="rounded-xl border border-red-400/30 bg-red-400/[0.06] px-3 py-2 text-[11px] text-red-200 break-words">{error}</p>}
+            {planValid ? (
+              <PlanCard plan={plan} busy={busy === "start"} onConfirm={() => start()} onDismiss={() => setPlan(null)} />
+            ) : (
+              <button
+                type="button"
+                disabled={!canEstimate}
+                onClick={estimate}
+                className="w-full h-10 rounded-xl bg-[#22d3ee] text-black text-[13px] font-bold hover:bg-[#67e8f9] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              >
+                {busy === "plan" ? <Spinner /> : null}
+                {busy === "plan" ? "Reading the video…" : jobActive ? "A job is running" : "Estimate cost"}
+              </button>
+            )}
+            <p className="text-[10px] text-white/30 leading-relaxed">Nothing is billed until you confirm. You pay for transcription (fal) and two Claude calls; rendering is free.</p>
+          </section>
+        </div>
+      </aside>
+
+      {/* ── Progress + results ── */}
+      {/* On phones a running job shows above the form. */}
+      <main className={`shrink-0 lg:shrink lg:flex-1 min-w-0 lg:h-full lg:overflow-y-auto ${jobActive ? "order-first lg:order-none" : ""}`}>
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 pb-24 space-y-6">
+          {!job ? (
+            <div className="flex flex-col items-center justify-center text-center py-16 px-4">
+              <span className="w-12 h-12 rounded-2xl bg-[#22d3ee]/10 text-[#22d3ee] flex items-center justify-center mb-3">
+                <ScissorsIcon />
+              </span>
+              <h3 className="text-[15px] font-semibold">Turn a long video into shorts</h3>
+              <p className="text-[12px] text-white/45 mt-1 max-w-md leading-relaxed">
+                Word-level transcription, hook-first highlights picked by Claude, a crop that follows the speaker, -14 LUFS sound and burned-in captions inside the 9:16 safe zone.
+              </p>
+            </div>
+          ) : (
+            <section className="rounded-2xl border border-white/10 bg-[#0a0a0b] p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+                <div className="min-w-0">
+                  <h3 className="text-[14px] font-bold truncate">{sourceLabel(job)}</h3>
+                  <p className="text-[11px] text-white/45">
+                    {job.input?.options?.clips} clip{job.input?.options?.clips === 1 ? "" : "s"} · {job.input?.options?.min_seconds}–{job.input?.options?.max_seconds} s · {job.input?.options?.aspect}
+                    {job.queuePosition ? ` · queued #${job.queuePosition}` : ""} · {formatWhen(job.createdAt)}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
+                      job.status === "done" ? "bg-[#22d3ee]/15 text-[#22d3ee]" : job.status === "failed" ? "bg-red-400/15 text-red-300" : job.status === "canceled" ? "bg-white/10 text-white/50" : "bg-amber-300/15 text-amber-200"
+                    }`}
+                  >
+                    {job.status}
+                  </span>
+                  {jobActive && (
+                    <button type="button" onClick={cancel} disabled={busy === "cancel"} className="px-2.5 py-1 rounded-lg bg-white/5 text-white/70 text-[11px] font-semibold hover:bg-white/10 disabled:opacity-50">
+                      Cancel
+                    </button>
+                  )}
+                  {(job.status === "failed" || job.status === "canceled") && (
+                    <button type="button" onClick={() => retry(job)} disabled={Boolean(busy)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#22d3ee] text-black text-[11px] font-bold hover:bg-[#67e8f9] disabled:opacity-50">
+                      <RetryIcon /> Retry
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="h-1.5 rounded-full bg-white/10 overflow-hidden mb-4">
+                <div className={`h-full transition-all ${job.status === "failed" ? "bg-red-400" : "bg-[#22d3ee]"}`} style={{ width: `${Math.round((job.progress || 0) * 100)}%` }} />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-4">
+                <StageList stages={job.stages || []} />
+                <div className="space-y-2 min-w-0">
+                  {job.error && job.status !== "canceled" && <p className="text-[12px] text-red-300 break-words">{job.error}</p>}
+                  {job.warnings?.map((w) => (
+                    <p key={w} className="text-[11px] text-amber-300/90 leading-snug break-words">
+                      {w}
+                    </p>
+                  ))}
+                  {(job.cost?.actual || job.cost?.estimate) && (
+                    <p className="text-[11px] text-white/45">
+                      {job.cost.actual ? `Spent ${formatUsd(job.cost.actual.usd)}` : `Estimated ${formatUsd(job.cost.estimate.usd)}`}
+                      {job.cost.actual && job.cost.estimate ? ` (estimated ${formatUsd(job.cost.estimate.usd)})` : ""}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {clips.length > 0 && (
+            <section>
+              <SectionTitle hint={`${clips.length}${job?.result?.planned && job.result.planned !== clips.length ? ` of ${job.result.planned}` : ""} ready`}>Clips</SectionTitle>
+              <div className={`grid gap-3 ${GRID_CLASS[jobAspect] || GRID_CLASS["9:16"]}`}>
+                {clips.map((clip) => (
+                  <ClipCard key={`${clip.index}-${clip.url}`} clip={clip} aspect={jobAspect} />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {recent.length > 0 && (
+            <section>
+              <SectionTitle>Recent jobs</SectionTitle>
+              <ul className="divide-y divide-white/[0.06] rounded-2xl border border-white/10 bg-[#0a0a0b] overflow-hidden">
+                {recent.slice(0, 12).map((j) => (
+                  <li key={j.id}>
+                    <button type="button" onClick={() => openJob(j)} className={`w-full flex items-center gap-3 px-3 py-2.5 text-left hover:bg-white/[0.03] ${job?.id === j.id ? "bg-white/[0.04]" : ""}`}>
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${j.status === "done" ? "bg-[#22d3ee]" : j.status === "failed" ? "bg-red-400" : j.status === "canceled" ? "bg-white/30" : "bg-amber-300"}`} />
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-[12px] text-white/80 truncate">{j.result?.clips?.[0]?.title || sourceLabel(j)}</span>
+                        <span className="block text-[10px] text-white/35">
+                          {formatWhen(j.createdAt)} · {j.status}
+                          {j.result?.clips?.length ? ` · ${j.result.clips.length} clip${j.result.clips.length === 1 ? "" : "s"}` : ""}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      </main>
     </div>
   );
 }

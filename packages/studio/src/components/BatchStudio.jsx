@@ -27,6 +27,19 @@ import {
   clampConcurrency,
   reviveStatuses,
   exportCSV,
+  isQcColumn,
+  isQcOutputColumn,
+  qcRequestBody,
+  qcFromRecord,
+  stripQcCells,
+  qcColumnsFor,
+  isStaleQc,
+  retryNote,
+  pairConflicts,
+  qcEntryFromResponse,
+  createQcRunner,
+  QC_RETRY_COLUMN,
+  QC_CONCURRENCY_MAX,
 } from "../batch/index.js";
 
 const PERSIST_KEY = "hg_batch_studio_persistent";
@@ -94,6 +107,10 @@ const runtime = {
   listener: null,
   callbacks: {},
   lastStatus: {},
+  qcRunner: null,
+  qcListener: null,
+  qcUrls: {}, // row id -> the result URL its QC is checking
+  qcLive: {}, // row id -> queued | running while the QC runner has it
 };
 
 function resultFromItem(item) {
@@ -146,6 +163,95 @@ function getQueue() {
     });
   }
   return runtime.queue;
+}
+
+// QC gate runs (POST /api/qc) share the same module-scope pattern: a QC keeps
+// going while another studio is open and its verdict is patched into storage.
+// The server runs one QC at a time; this runner sends at most 2.
+
+async function postQc(payload) {
+  const res = await fetch("/api/qc", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload.body),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || `QC failed (${res.status})`);
+  return { response: data, url: payload.body.url };
+}
+
+function handleQcUpdate({ id, status, error, result }) {
+  const url = runtime.qcUrls[id] || null;
+  const entry = status === "done" ? qcEntryFromResponse(result.response, result.url) : { status, error: error || null, url };
+  if (status === "done" || status === "failed" || status === "cancelled") delete runtime.qcLive[id];
+  else runtime.qcLive[id] = status;
+  if (runtime.qcListener) runtime.qcListener(id, entry);
+  else {
+    const stored = readStored();
+    if (stored) writeStored({ ...stored, qc: { ...(stored.qc || {}), [id]: entry } });
+  }
+}
+
+function getQcRunner() {
+  if (!runtime.qcRunner) runtime.qcRunner = createQcRunner({ run: postQc, concurrency: 1, onUpdate: handleQcUpdate });
+  return runtime.qcRunner;
+}
+
+const QC_STYLE = {
+  promote: "text-emerald-300 bg-emerald-400/10 border-emerald-400/30",
+  hold: "text-amber-300 bg-amber-400/10 border-amber-400/30",
+  regen: "text-red-300 bg-red-500/10 border-red-500/30",
+  queued: "text-white/60 bg-white/5 border-white/10",
+  running: "text-[#22d3ee] bg-[#22d3ee]/10 border-[#22d3ee]/30 animate-pulse",
+  failed: "text-red-300/80 bg-transparent border-red-500/30 border-dashed",
+  stale: "text-white/40 bg-transparent border-white/15 border-dashed",
+};
+
+function QcBadge({ entry, stale }) {
+  if (!entry || entry.status === "cancelled") return null;
+  const key = stale ? "stale" : entry.status === "done" ? entry.decision || entry.columns?.decision : entry.status;
+  const label = stale ? "QC stale" : entry.status === "done" ? key || "qc" : entry.status === "failed" ? "QC error" : `QC ${entry.status}`;
+  return (
+    <span
+      className={`inline-block px-2 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wide ${QC_STYLE[key] || QC_STYLE.queued}`}
+      title={stale ? "Checked an earlier output of this row" : entry.error || entry.columns?.qc_fail_reason || ""}
+    >
+      {label}
+    </span>
+  );
+}
+
+const RESULT_TONE = { pass: "text-emerald-300/80", "n/a": "text-white/30", info: "text-white/40", skip: "text-white/30", warn: "text-amber-300", flag: "text-amber-300", unsure: "text-amber-300", fail: "text-red-300" };
+
+function QcDetails({ entry }) {
+  const cols = entry.columns || {};
+  const lint = entry.detail?.lint;
+  const review = entry.detail?.review;
+  return (
+    <div className="flex flex-col gap-1.5 text-[10px] leading-snug">
+      {cols.qc_fail_reason && <div><span className="text-white/40">Failing: </span><span className="text-red-200 break-words">{cols.qc_fail_reason.split(",").join(", ")}</span></div>}
+      {cols.next_variable && <div><span className="text-white/40">Change next: </span><span className="text-white/85">{cols.next_variable}</span></div>}
+      {cols.finish_fix && <div><span className="text-white/40">Finishing fix: </span>{cols.finish_fix}</div>}
+      {lint?.checks && (
+        <div>
+          <div className="text-white/40 uppercase tracking-wide mt-1">Lint {lint.result}{lint.probe ? ` · ${lint.probe.duration}s ${lint.probe.aspect} ${lint.probe.fps}fps · ${lint.pacing?.cuts ?? 0} cuts` : ""}</div>
+          {lint.checks.map((c) => (
+            <div key={c.code} className="flex gap-1"><span className={`w-9 shrink-0 font-semibold ${RESULT_TONE[c.result] || ""}`}>{c.result}</span><span className="text-white/70 break-words min-w-0"><b className="font-semibold">{c.code}</b> {c.evidence}</span></div>
+          ))}
+        </div>
+      )}
+      {lint?.error && <div className="text-red-300">Lint error: {lint.error}</div>}
+      {review && (
+        <div>
+          <div className="text-white/40 uppercase tracking-wide mt-1">Review {review.skipped ? `skipped — ${review.reason}` : `(${review.effort || "low"} effort)`}</div>
+          {(review.rules || []).map((r) => (
+            <div key={r.code} className="flex gap-1"><span className={`w-9 shrink-0 font-semibold ${RESULT_TONE[r.result] || ""}`}>{r.result}</span><span className="text-white/70 break-words min-w-0"><b className="font-semibold">{r.code}</b>{r.confidence ? ` (${r.confidence})` : ""} {r.evidence}</span></div>
+          ))}
+        </div>
+      )}
+      {cols.qc_notes && <p className="text-white/40 break-words mt-1">{cols.qc_notes}</p>}
+    </div>
+  );
 }
 
 const liveCounts = (state) => ({
@@ -235,6 +341,11 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
   const [confirmRun, setConfirmRun] = useState(null); // { ids, retry }
   const [live, setLive] = useState(() => liveCounts(runtime.queue?.getState()));
   const [resultFilter, setResultFilter] = useState("all");
+  const [qc, setQc] = useState({}); // row uid -> { status, url, decision, columns, detail, error }
+  const [qcBrand, setQcBrand] = useState("");
+  const [qcConcurrency, setQcConcurrency] = useState(1);
+  const [qcInfo, setQcInfo] = useState(null); // GET /api/qc
+  const [qcOpen, setQcOpen] = useState({});
 
   const fileInputRef = useRef(null);
   const mediaInputRef = useRef(null);
@@ -274,6 +385,17 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
           })
           .catch((err) => setResults((prev) => ({ ...prev, [id]: { ...prev[id], error: `interrupted; re-check failed: ${err.message}` } })));
       }
+      // QC verdicts survive; a QC that was in flight when the page went away
+      // simply didn't happen (nothing to resume, run it again).
+      const storedQc = {};
+      for (const [id, entry] of Object.entries(stored.qc || {})) {
+        if (!entry) continue;
+        if ((entry.status === "running" || entry.status === "queued") && !runtime.qcLive[id]) continue;
+        storedQc[id] = entry;
+      }
+      setQc(storedQc);
+      setQcBrand(typeof stored.qcBrand === "string" ? stored.qcBrand : "");
+      setQcConcurrency(clampConcurrency(stored.qcConcurrency ?? 1, QC_CONCURRENCY_MAX));
     } else {
       setColumns(expectedColumns(p));
       setRows([{ uid: newUid(), cells: {} }]);
@@ -282,13 +404,25 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const snapshotRef = useRef(null);
-  snapshotRef.current = { v: 1, presetId, columns, rows, results, sharedMedia, concurrency };
+  snapshotRef.current = { v: 1, presetId, columns, rows, results, sharedMedia, concurrency, qc, qcBrand, qcConcurrency };
 
   useEffect(() => {
     if (!hydrated) return;
     const timer = setTimeout(() => writeStored(snapshotRef.current), 400);
     return () => clearTimeout(timer);
-  }, [hydrated, presetId, columns, rows, results, sharedMedia, concurrency]);
+  }, [hydrated, presetId, columns, rows, results, sharedMedia, concurrency, qc, qcBrand, qcConcurrency]);
+
+  // Which brands / whether the vision review is available on this server.
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/qc")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`QC unavailable (${res.status})`))))
+      .then((data) => alive && setQcInfo(data))
+      .catch((err) => alive && setQcInfo({ error: err.message, brands: [] }));
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // Attach to the shared queue; flush state on unmount so a background batch
   // patches the latest snapshot.
@@ -298,8 +432,10 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
       state: (state) => setLive(liveCounts(state)),
     };
     if (runtime.queue) setLive(liveCounts(runtime.queue.getState()));
+    runtime.qcListener = (id, entry) => setQc((prev) => ({ ...prev, [id]: entry }));
     return () => {
       runtime.listener = null;
+      runtime.qcListener = null;
       if (snapshotRef.current?.columns?.length) writeStored(snapshotRef.current);
     };
   }, []);
@@ -310,7 +446,8 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
   const mapping = useMemo(() => (preset ? tableToRuns(preset, columns, records) : { plan: [], runs: [], warnings: [] }), [preset, columns, records]);
   const pairProblems = useMemo(() => checkPairIntegrity(columns, records), [columns, records]);
   const roleOf = useMemo(() => Object.fromEntries(mapping.plan.map((c) => [c.column, c])), [mapping]);
-  const visibleColumns = columns.filter((c) => !isStateColumn(c));
+  // QC output columns are shown as the decision badge, not as editable cells.
+  const visibleColumns = columns.filter((c) => !isStateColumn(c) && !isQcColumn(c));
   const expected = preset ? expectedColumns(preset) : [];
   const locked = live.running > 0 || live.queued > 0;
 
@@ -331,6 +468,72 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
     return s;
   }, [rows, results, mapping]);
 
+  // ── QC ─────────────────────────────────────────────────────────────────────
+
+  const isVideoResult = (result) => result?.status === "done" && Boolean(result.url) && mediaKind(result.url, preset?.category) === "video";
+  const qcSummary = useMemo(() => {
+    const s = { eligible: [], promote: 0, hold: 0, regen: 0, running: 0, failed: 0, videos: 0, decisions: [] };
+    rows.forEach((row) => {
+      const result = results[row.uid];
+      const entry = qc[row.uid];
+      const current = entry && !isStaleQc(entry, result?.url) ? entry : null;
+      s.decisions.push(current?.status === "done" ? current.decision : null);
+      if (!isVideoResult(result)) return;
+      s.videos++;
+      if (current?.status === "queued" || current?.status === "running") s.running++;
+      else if (current?.status === "done") {
+        if (current.decision in s) s[current.decision]++;
+      }
+      else {
+        if (current?.status === "failed") s.failed++;
+        s.eligible.push(row.uid);
+      }
+    });
+    return s;
+  }, [rows, results, qc, preset]); // eslint-disable-line react-hooks/exhaustive-deps
+  const qcPairProblems = useMemo(() => pairConflicts(columns, records, qcSummary.decisions), [columns, records, qcSummary]);
+
+  const runQcFor = (uids) => {
+    const items = [];
+    for (const uid of uids) {
+      const i = rows.findIndex((r) => r.uid === uid);
+      const result = results[uid];
+      if (i < 0 || !isVideoResult(result)) continue;
+      runtime.qcUrls[uid] = result.url;
+      items.push({ id: uid, payload: { body: qcRequestBody({ columns, record: rows[i].cells, run: mapping.runs[i], url: result.url, brand: qcBrand }) } });
+    }
+    if (!items.length) return;
+    setQc((prev) => {
+      const next = { ...prev };
+      for (const { id } of items) next[id] = { status: "queued", url: runtime.qcUrls[id] };
+      return next;
+    });
+    const runner = getQcRunner();
+    runner.setConcurrency(qcConcurrency);
+    runner.add(items);
+  };
+
+  const changeQcConcurrency = (n) => {
+    const v = clampConcurrency(n, QC_CONCURRENCY_MAX);
+    setQcConcurrency(v);
+    runtime.qcRunner?.setConcurrency(v);
+  };
+
+  // Sends a held / regen row back: notes the suggested change in
+  // qc_retry_note and clears its run state so it runs again on the next Start
+  // (after the user edits the variable). Nothing is submitted here.
+  const retryWithChange = (uid) => {
+    const entry = qc[uid];
+    const i = rows.findIndex((r) => r.uid === uid);
+    if (i < 0) return;
+    const note = retryNote(entry?.columns);
+    const col = columns.find((c) => sameColumn(c, QC_RETRY_COLUMN)) || QC_RETRY_COLUMN;
+    if (!columns.some((c) => sameColumn(c, QC_RETRY_COLUMN))) setColumns((prev) => [...prev, col]);
+    setCell(uid, col, note);
+    resetResult(uid);
+    setImportNote({ ok: `Row ${i + 1} is ready to run again. Change one thing first: ${entry?.columns?.next_variable || "see the QC notes"}. Then Start.` });
+  };
+
   const resultRows = rows
     .map((row, i) => ({ row, i, result: results[row.uid] }))
     .filter(({ result }) => result && (resultFilter === "all" || result.status === resultFilter));
@@ -344,7 +547,10 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
     const next = presets.find((p) => p.id === id);
     setPresetId(id);
     setColumns((cols) => mergeColumns(cols, expectedColumns(next)));
-    if (hasResults) setResults({});
+    if (hasResults) {
+      setResults({});
+      setQc({});
+    }
     setPickerOpen(false);
   };
 
@@ -358,17 +564,21 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
       const i = prev.findIndex((r) => r.uid === uid);
       if (i < 0) return prev;
       const cells = { ...prev[i].cells };
-      for (const c of Object.keys(cells)) if (isStateColumn(c) || sameColumn(c, "id")) cells[c] = "";
+      for (const c of Object.keys(cells)) if (isStateColumn(c) || isQcOutputColumn(c) || sameColumn(c, "id")) cells[c] = "";
       return [...prev.slice(0, i + 1), { uid: newUid(), cells }, ...prev.slice(i + 1)];
     });
 
+  const dropKey = (uid) => (prev) => {
+    if (!(uid in prev)) return prev;
+    const next = { ...prev };
+    delete next[uid];
+    return next;
+  };
+
   const removeRow = (uid) => {
     setRows((prev) => prev.filter((r) => r.uid !== uid));
-    setResults((prev) => {
-      const next = { ...prev };
-      delete next[uid];
-      return next;
-    });
+    setResults(dropKey(uid));
+    setQc(dropKey(uid));
   };
 
   const addColumn = () => {
@@ -388,16 +598,15 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
     }));
   };
 
-  const resetResult = (uid) =>
-    setResults((prev) => {
-      const next = { ...prev };
-      delete next[uid];
-      return next;
-    });
+  const resetResult = (uid) => {
+    setResults(dropKey(uid));
+    setQc(dropKey(uid));
+  };
 
   const clearResults = () => {
-    if (!confirm("Clear every row's status and results? Done rows will run (and bill) again if you start the batch.")) return;
+    if (!confirm("Clear every row's status, results and QC verdicts? Done rows will run (and bill) again if you start the batch.")) return;
     setResults({});
+    setQc({});
   };
 
   // ── Import / export ────────────────────────────────────────────────────────
@@ -416,18 +625,24 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
     }
     if (rows.some((r) => Object.values(r.cells).some((v) => String(v).trim())) && !confirm(`Replace the current ${rows.length} row(s) with ${table.records.length} row(s) from ${source}?`)) return;
     const { runs } = tableToRuns(preset, table.columns, table.records);
-    const nextRows = table.records.map((cells) => ({ uid: newUid(), cells }));
+    // QC verdicts move out of the cells into QC state (tied to the row's
+    // result_url), so an edited or re-run row never exports a stale verdict.
+    const nextRows = table.records.map((cells) => ({ uid: newUid(), cells: stripQcCells(table.columns, cells) }));
     const nextResults = {};
+    const nextQc = {};
     nextRows.forEach((row, i) => {
       if (runs[i]?.state) nextResults[row.uid] = runs[i].state;
+      const restored = qcFromRecord(table.columns, table.records[i], runs[i]?.state?.url);
+      if (restored) nextQc[row.uid] = restored;
     });
     const meta = planColumns(preset, table.columns).filter((c) => c.role === "meta").map((c) => c.column);
     setColumns(mergeColumns(table.columns, expectedColumns(preset)));
     setRows(nextRows);
     setResults(nextResults);
+    setQc(nextQc);
     setInputTab("table");
     setImportNote({
-      ok: `Loaded ${nextRows.length} row(s) from ${source}.${meta.length ? ` Kept as metadata: ${meta.join(", ")}.` : ""}${Object.keys(nextResults).length ? ` Restored ${Object.keys(nextResults).length} status(es) from the tracker.` : ""}`,
+      ok: `Loaded ${nextRows.length} row(s) from ${source}.${meta.length ? ` Kept as metadata: ${meta.join(", ")}.` : ""}${Object.keys(nextResults).length ? ` Restored ${Object.keys(nextResults).length} status(es) from the tracker.` : ""}${Object.keys(nextQc).length ? ` Restored ${Object.keys(nextQc).length} QC verdict(s).` : ""}`,
       warnings: table.warnings,
     });
   }, [rows, preset]);
@@ -444,7 +659,13 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
   const downloadTemplate = () => downloadText(`${preset.id}-template.csv`, serializeCSV(templateRows(preset)));
 
   const exportBatch = () => {
-    const csv = exportCSV({ columns, records, results: rows.map((r) => results[r.uid]), preset });
+    const csv = exportCSV({
+      columns,
+      records,
+      results: rows.map((r) => results[r.uid]),
+      qc: rows.map((r) => qcColumnsFor(qc[r.uid], results[r.uid]?.url)),
+      preset,
+    });
     downloadText(`${preset.id}-batch-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.csv`, csv);
   };
 
@@ -790,7 +1011,12 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
                                   </td>
                                 );
                               })}
-                              <td className="px-1.5 py-1.5 border-b border-white/[0.04] whitespace-nowrap"><StatusBadge status={results[row.uid]?.status} /></td>
+                              <td className="px-1.5 py-1.5 border-b border-white/[0.04] whitespace-nowrap">
+                                <div className="flex gap-1 items-center">
+                                  <StatusBadge status={results[row.uid]?.status} />
+                                  <QcBadge entry={qc[row.uid]} stale={isStaleQc(qc[row.uid], results[row.uid]?.url)} />
+                                </div>
+                              </td>
                               <td className="px-1 py-1 border-b border-white/[0.04] whitespace-nowrap">
                                 <button type="button" className="text-[10px] text-white/45 hover:text-white px-1 disabled:opacity-30" disabled={locked} onClick={() => duplicateRow(row.uid)}>Dup</button>
                                 <button type="button" className="text-[10px] text-red-300/60 hover:text-red-300 px-1 disabled:opacity-30" disabled={rowLocked} onClick={() => removeRow(row.uid)}>Del</button>
@@ -919,6 +1145,54 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
               )}
             </Section>
 
+            {/* ── QC gate ── */}
+            <Section
+              title="QC gate"
+              right={
+                <span className="text-[10px] text-white/35">
+                  {qcInfo?.error ? qcInfo.error : qcInfo ? (qcInfo.review ? `lint + vision review (${qcInfo.effort} effort)` : "lint only: no ANTHROPIC_API_KEY on the server") : "…"}
+                </span>
+              }
+            >
+              <p className="text-[11px] text-white/45 mb-2">
+                Measures each finished video (frame 0, frozen screen, dead tail, audio, loudness, loop seam) and checks the brand's hard rules from sampled frames, then decides promote / hold / regen. Only promote rows should go on to finishing or publish.
+                {qcInfo && !qcInfo.review && !qcInfo.error && " Without the vision review nothing is promoted: compliance stays unverified."}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-[11px] text-white/50 flex items-center gap-2">
+                  Brand
+                  <select className="bg-[#030303] border border-white/10 rounded-lg px-2 py-1 text-xs" value={qcBrand} onChange={(e) => setQcBrand(e.target.value)}>
+                    <option value="">No brand (universal rules)</option>
+                    {(qcInfo?.brands || []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select>
+                </label>
+                <label className="text-[11px] text-white/50 flex items-center gap-2">
+                  Parallel
+                  <select className="bg-[#030303] border border-white/10 rounded-lg px-2 py-1 text-xs" value={qcConcurrency} onChange={(e) => changeQcConcurrency(e.target.value)}>
+                    {Array.from({ length: QC_CONCURRENCY_MAX }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </label>
+                <button type="button" className={BTN_PRIMARY} disabled={!qcSummary.eligible.length || Boolean(qcInfo?.error)} onClick={() => runQcFor(qcSummary.eligible)}>
+                  QC all done rows{qcSummary.eligible.length ? ` (${qcSummary.eligible.length})` : ""}
+                </button>
+                <button type="button" className={BTN_GHOST} disabled={!qcSummary.running} onClick={() => runtime.qcRunner?.cancel()}>Cancel QC</button>
+              </div>
+              <div className="flex flex-wrap gap-3 mt-2 text-[11px] text-white/50">
+                <span><span className="text-emerald-300 font-semibold">{qcSummary.promote}</span> promote</span>
+                <span><span className="text-amber-300 font-semibold">{qcSummary.hold}</span> hold</span>
+                <span><span className="text-red-300 font-semibold">{qcSummary.regen}</span> regen</span>
+                {qcSummary.running > 0 && <span className="text-[#22d3ee]">{qcSummary.running} checking</span>}
+                {qcSummary.failed > 0 && <span className="text-red-300/80">{qcSummary.failed} QC error(s)</span>}
+                <span className="text-white/30">{qcSummary.videos} finished video(s)</span>
+              </div>
+              {qcPairProblems.map((p) => (
+                <p key={p.pairId} className="text-[11px] text-amber-200 mt-1">Pair {p.pairId}: {p.count} arms promoted. Without virality scores the gate can't pick the winner; score the arms before placing both.</p>
+              ))}
+              <p className="text-[10px] text-white/30 mt-2">
+                Optional row columns: loop (true for clips meant to loop), transcript, disclosure (the AI-disclosure plan), allow_silent. Virality columns stay empty: Higgsfield's Virality Predictor isn't available in-app. Text safe-zone OCR checks are not run.
+              </p>
+            </Section>
+
             {/* ── Results ── */}
             <Section
               title="Results"
@@ -962,6 +1236,38 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
                               <button type="button" className="text-[10px] text-white/30 hover:text-white ml-auto" title="Clear this row's status so it can run again" onClick={() => resetResult(row.uid)}>Reset</button>
                             )}
                           </div>
+                          {isVideoResult(result) && (() => {
+                            const entry = qc[row.uid];
+                            const stale = isStaleQc(entry, result.url);
+                            const busy = entry && !stale && (entry.status === "queued" || entry.status === "running");
+                            const done = entry && !stale && entry.status === "done";
+                            const decision = done ? entry.decision || entry.columns?.decision : null;
+                            return (
+                              <div className="mt-1 pt-1.5 border-t border-white/[0.06] flex flex-col gap-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  {entry ? <QcBadge entry={entry} stale={stale} /> : <span className="text-[10px] text-white/30">Not QC'd</span>}
+                                  <button type="button" className="text-[10px] text-[#22d3ee] hover:underline disabled:opacity-40 ml-auto" disabled={busy || Boolean(qcInfo?.error)} onClick={() => runQcFor([row.uid])}>
+                                    {done ? "Re-run QC" : "Run QC"}
+                                  </button>
+                                </div>
+                                {entry?.status === "failed" && !stale && <p className="text-[10px] text-red-300/80 break-words">{entry.error}</p>}
+                                {done && entry.columns?.next_variable && <p className="text-[10px] text-white/55 line-clamp-2" title={entry.columns.next_variable}>Next: {entry.columns.next_variable}</p>}
+                                {done && (
+                                  <div className="flex gap-2">
+                                    <button type="button" className="text-[10px] text-white/45 hover:text-white" onClick={() => setQcOpen((o) => ({ ...o, [row.uid]: !o[row.uid] }))}>
+                                      {qcOpen[row.uid] ? "Hide details" : "Details"}
+                                    </button>
+                                    {(decision === "regen" || decision === "hold") && (
+                                      <button type="button" className="text-[10px] text-amber-200/80 hover:text-amber-200 ml-auto disabled:opacity-40" disabled={locked} title="Notes the suggested change in qc_retry_note and clears the run so this row runs again on the next Start" onClick={() => retryWithChange(row.uid)}>
+                                        Retry with change
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                                {done && qcOpen[row.uid] && <QcDetails entry={entry} />}
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
                     );

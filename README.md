@@ -17,16 +17,17 @@ studios that only worked against MuAPI's servers, and adds Presets and Batch.
 
 ## Setup
 
-Requirements: Node.js 20+ (developed on 24) and npm.
+Requirements: Node.js 22.18+ (developed on 24) and npm. The app runs on
+Next.js 16.
 
 ```bash
 git clone <this repo> fal-studio && cd fal-studio
 
-# Either the one-shot script (submodules + install + build of workspace packages)
+# Either the one-shot script (install + build of the studio workspace package)
 npm run setup
 
-# ...or the minimal version
-git submodule update --init --recursive && npm install
+# ...or the minimal version (the app compiles packages/studio from source)
+npm install
 ```
 
 Create `.env.local` in the repo root (see `.env.example`):
@@ -54,12 +55,15 @@ npm run dev          # http://localhost:3000
 | **Cinema** | Image generation with camera, lens, focal-length and aperture controls that are compiled into the prompt. |
 | **AI Influencer** | Point-and-click character builder (species, face, eyes, skin, body, style) that composes a prompt for an image model. |
 | **Video** | Text-to-video, image-to-video (first/last frame) and video-to-video models. |
-| **Lip Sync** | Portrait image + audio → talking video, or video + audio → re-synced video. |
+| **Clipping** | Long video → vertical short clips: transcription (ElevenLabs Scribe on fal), Claude-picked highlights, 9:16 / 1:1 / 4:5 crop, -14 LUFS, burned-in captions, .srt per clip. Needs ffmpeg with libass (the Docker image has it). |
+| **Lip Sync** | Portrait image + audio (or a script, for HeyGen Avatar IV) → talking video, or video + audio → re-synced video. |
 | **Body Swap** (Recast) | Drive a character image with the motion of a source video. |
 | **Marketing** | Product image (+ optional avatar, extra references and an optional reference clip you upload) → video ad via a reference-to-video model. |
 | **Audio** | Music and speech models. |
 | **Presets** | One-click recipes: pick a preset, fill its slots and media, run. |
-| **Batch** | Run a preset over many rows, with A/B variants and CSV export. |
+| **Storyboard** | Plot or scenario-writer branch map → Claude-planned panels → line-art sketches → optional key frames → animated shots. |
+| **Batch** | Run a preset over many rows, with A/B variants, a QC gate (promote / hold / regen) and tracker CSV export. |
+| **Library** | Every output from every studio, copied to `DATA_DIR`, with search, favorites, tags, spend totals and **Send to HyperFrames** (a ready-to-render captioned project). |
 
 Every model shown in the pickers comes from the catalog in
 `packages/studio/src/models.js`; the pickers only list what the gateway can run.
@@ -96,6 +100,31 @@ Batch runs one preset over many rows:
 The non-React logic is in `packages/studio/src/batch/` (CSV I/O, row mapping,
 variants, queue, export) and is covered by `tests/batch.test.mjs`.
 
+**QC gate**: "Run QC" / "QC all done rows" checks finished clips with a Node port
+of the qc-gate `shorts_lint` checks (frame 0, static open, frozen screen, dead
+tail, audio, loudness, true peak, loop seam — same thresholds) plus a Claude
+vision review of the brand hard rules (`lib/qc/`, `POST /api/qc`). The verdict
+and the qc-gate tracker columns go into the CSV export. Without
+`ANTHROPIC_API_KEY` the review is skipped and rows hold rather than promote.
+
+### Library and spend caps
+
+Every gateway job is recorded in a SQLite database under `DATA_DIR` (default
+`./data`), and finished outputs are copied from fal's CDN to `DATA_DIR/media`.
+Before anything is sent to a backend the gateway prices it
+(`packages/studio/src/pricing.js`, prices from fal's model pages; Higgsfield
+jobs use its `/estimate` endpoint) and refuses with **402** when it would exceed
+`MAX_REQUEST_USD` or the UTC-day `DAILY_SPEND_CAP_USD`. Failed jobs count $0.
+See `.env.example` for the knobs.
+
+### Higgsfield backend (optional)
+
+With `HIGGSFIELD_API_KEY` + `HIGGSFIELD_SECRET` set, the gateway also runs
+Higgsfield-only models (Soul 2 / Cinema, Soul ID, Cinema Studio 4, Genjutsu,
+Ads and Marketing Studio images; endpoints prefixed `hf-`). Set
+`NEXT_PUBLIC_HIGGSFIELD_MODELS=1` at build time to list them in the pickers.
+Details in `lib/higgsfield/README.md`.
+
 ---
 
 ## Architecture
@@ -128,7 +157,7 @@ fal queue  (fal.queue.submit / status / result)
   signed upload URL (`lib/upload.js`), then PUTs the file to fal's CDN itself.
   File bytes never pass through our server. Generated media is served from
   fal's CDN (`*.fal.media`).
-- `middleware.js` adds security headers and the password gate
+- `proxy.js` (Next.js 16's name for middleware) adds security headers and the password gate
   (`lib/session.js`, signed cookie, no server-side state), and blocks the
   upstream MuAPI-only routes.
 - The app shell is `components/StandaloneShell.js`; studios are React
@@ -202,20 +231,23 @@ npm test                     # same as: node --test tests/*.mjs
 node --test tests/falGateway.test.mjs
 ```
 
-Tests cover the gateway field mapping, presets, batch logic, sessions and the
-upload signer. They need no network or API keys.
+Tests cover the gateway field mapping, presets, batch logic, sessions, the
+upload signer, pricing, the library and spend caps, HyperFrames export, the
+storyboard planner, clipping, QC and the Higgsfield adapter. They need no
+network or API keys; the media tests use ffmpeg when it is installed.
 
 ---
 
 ## Not supported
 
-- **The Electron desktop build** (`electron/`, `npm run electron:*`) and its
-  local-inference engines are left over from upstream and are not maintained
-  here.
-- **Workflows, Agents, Design Agent, Clipping, Vibe Motion and Apps** ran on
-  MuAPI's hosted backend. Their components and routes are still in the tree
-  for reference, but they are not mounted in the shell and `middleware.js`
-  blocks their routes.
+- **The Electron desktop build** and its local-inference engines from upstream
+  have been removed.
+- **Workflows, Agents, Design Agent, Vibe Motion and Apps** ran on
+  MuAPI's hosted backend. Their app routes have been removed (`proxy.js`
+  answers their paths with a 404); the studio components are still in
+  `packages/studio/src/components/` for reference but are not exported or
+  mounted. The `packages/Vibe-Workflow`, `packages/Open-Poe-AI` and
+  `packages/Open-AI-Design-Agent` submodules are no longer installed or used.
 
 ---
 
@@ -226,11 +258,14 @@ upload signer. They need no network or API keys.
   public and baked in at build time.
 - Uploads go from the browser directly to fal storage, so the server's request
   body limit doesn't apply and the server needs no disk for media. The CSP in
-  `middleware.js` allows `connect-src` to fal's storage hosts for this.
-- Generated media lives on fal's CDN; download anything you want to keep.
+  `proxy.js` allows `connect-src` to fal's storage hosts for this.
+- Generated media is copied to `DATA_DIR/media` by the library; keep
+  `DATA_DIR` on a persistent volume and back it up (`deploy/backup.sh`).
 - Run the thumbnail scripts before deploying if you want real images instead
   of placeholder tiles; commit the generated files and the updated manifest.
 - `npm run build && npm start`, or use the `Dockerfile` / `docker-compose.yml`.
+  **[DEPLOY.md](DEPLOY.md)** is the step-by-step runbook for our VPS
+  (CloudPanel reverse proxy, Let's Encrypt, `deploy/deploy.sh`).
 
 ---
 

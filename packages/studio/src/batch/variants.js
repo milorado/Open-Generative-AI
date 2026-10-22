@@ -3,6 +3,7 @@
 // variable_tested columns so qc-gate can compare arms within a pair.
 
 import { normalizeHeader, STATE_FIELDS } from './rows.js';
+import { isQcOutputColumn } from './qc.js';
 
 const STATE_NAMES = new Set(Object.values(STATE_FIELDS).flat());
 const TAG_COLUMNS = ['id', 'pair_id', 'arm', 'variable_tested'];
@@ -29,7 +30,7 @@ export function makeVariants({ columns, base, column, values, pairId }) {
     const records = list.map((value, i) => {
         const rec = {};
         for (const c of outColumns) {
-            if (STATE_NAMES.has(normalizeHeader(c))) continue;
+            if (STATE_NAMES.has(normalizeHeader(c)) || isQcOutputColumn(c)) continue;
             rec[c] = base?.[c] ?? '';
         }
         rec[varied] = value;
@@ -72,7 +73,7 @@ export function checkPairIntegrity(columns, records, { ignore = ['notes'] } = {}
         if (arms.length < 2) continue;
         const tested = new Set(arms.map((r) => normalizeHeader(varCol ? r[varCol] : '')).filter(Boolean));
         const differing = columns.filter((c) => {
-            if (skip.has(normalizeHeader(c))) return false;
+            if (skip.has(normalizeHeader(c)) || isQcOutputColumn(c)) return false;
             return new Set(arms.map((r) => String(r[c] ?? '').trim())).size > 1;
         });
         const extra = differing.filter((c) => !tested.has(normalizeHeader(c)));

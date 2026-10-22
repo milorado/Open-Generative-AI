@@ -2,9 +2,9 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { ImageStudio, VideoStudio, LipSyncStudio, RecastStudio, CinemaStudio, AudioStudio, MarketingStudio, AiInfluencerStudio, PresetsStudio, StoryboardStudio, BatchStudio } from 'studio';
+import { ImageStudio, VideoStudio, ClippingStudio, LipSyncStudio, RecastStudio, CinemaStudio, AudioStudio, MarketingStudio, AiInfluencerStudio, PresetsStudio, StoryboardStudio, BatchStudio, LibraryStudio } from 'studio';
 
-// Clipping, Vibe Motion, Workflows, Agents, Design Agent and Explore Apps ran on
+// Vibe Motion, Workflows, Agents, Design Agent and Explore Apps ran on
 // MuAPI's own servers and are not wired to our gateway yet, so they are not mounted.
 
 // The provider key lives on the server (FAL_KEY, used by app/api/api/v1). Studios
@@ -44,6 +44,19 @@ const TABS = [
         <path d="M9 18V5l12-2v13"/>
         <circle cx="6" cy="18" r="3"/>
         <circle cx="18" cy="16" r="3"/>
+      </svg>
+    )
+  },
+  {
+    id: 'clipping',
+    label: 'Clipping',
+    icon: (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="6" cy="6" r="3"/>
+        <circle cx="6" cy="18" r="3"/>
+        <line x1="20" y1="4" x2="8.12" y2="15.88"/>
+        <line x1="14.47" y1="14.47" x2="20" y2="20"/>
+        <line x1="8.12" y1="8.12" x2="12" y2="12"/>
       </svg>
     )
   },
@@ -107,6 +120,18 @@ const TABS = [
     )
   },
   {
+    id: 'library',
+    label: 'Library',
+    icon: (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="3" width="7" height="9" rx="1"/>
+        <rect x="14" y="3" width="7" height="5" rx="1"/>
+        <rect x="14" y="12" width="7" height="9" rx="1"/>
+        <rect x="3" y="16" width="7" height="5" rx="1"/>
+      </svg>
+    )
+  },
+  {
     id: 'presets',
     label: 'Presets',
     icon: (
@@ -161,7 +186,7 @@ const NAVIGATION_CATEGORIES = [
   {
     id: 'video',
     label: 'Video',
-    tabIds: ['video', 'lipsync', 'body-swap', 'marketing'],
+    tabIds: ['video', 'clipping', 'lipsync', 'body-swap', 'marketing'],
     icon: (
       <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="2" y="4" width="15" height="16" rx="2"/>
@@ -190,6 +215,19 @@ const NAVIGATION_CATEGORIES = [
       <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
         <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+      </svg>
+    )
+  },
+  {
+    id: 'library',
+    label: 'Library',
+    tabIds: ['library'],
+    icon: (
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="3" width="7" height="9" rx="1"/>
+        <rect x="14" y="3" width="7" height="5" rx="1"/>
+        <rect x="14" y="12" width="7" height="9" rx="1"/>
+        <rect x="3" y="16" width="7" height="5" rx="1"/>
       </svg>
     )
   }
@@ -659,6 +697,9 @@ export default function StandaloneShell() {
         <div className={activeTab === 'video' ? "h-full w-full" : "hidden"}>
           <VideoStudio apiKey={apiKey} droppedFiles={droppedFiles} onFilesHandled={handleFilesHandled} onGenerationComplete={makeSuccessCallback('video')} onGenerationError={makeErrorCallback('video')} />
         </div>
+        <div className={activeTab === 'clipping' ? "h-full w-full" : "hidden"}>
+          <ClippingStudio apiKey={apiKey} droppedFiles={droppedFiles} onFilesHandled={handleFilesHandled} onGenerationComplete={makeSuccessCallback('clipping')} onGenerationError={makeErrorCallback('clipping')} />
+        </div>
         <div className={activeTab === 'lipsync' ? "h-full w-full" : "hidden"}>
           <LipSyncStudio apiKey={apiKey} droppedFiles={droppedFiles} onFilesHandled={handleFilesHandled} onGenerationComplete={makeSuccessCallback('lipsync')} onGenerationError={makeErrorCallback('lipsync')} />
         </div>
@@ -676,6 +717,9 @@ export default function StandaloneShell() {
         </div>
         <div className={activeTab === 'ai-influencer' ? "h-full w-full" : "hidden"}>
           <AiInfluencerStudio apiKey={apiKey} />
+        </div>
+        <div className={activeTab === 'library' ? "h-full w-full" : "hidden"}>
+          <LibraryStudio apiKey={apiKey} onGenerationComplete={makeSuccessCallback('library')} onGenerationError={makeErrorCallback('library')} />
         </div>
         <div className={activeTab === 'presets' ? "h-full w-full" : "hidden"}>
           <PresetsStudio apiKey={apiKey} droppedFiles={droppedFiles} onFilesHandled={handleFilesHandled} onGenerationComplete={makeSuccessCallback('presets')} onGenerationError={makeErrorCallback('presets')} />

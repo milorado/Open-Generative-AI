@@ -390,3 +390,23 @@ test('export: original columns + tracker state columns, aliases kept', () => {
     assert.equal(runs[1].state.status, 'failed');
     assert.equal(runs[2].state, null);
 });
+
+test('export + variants: QC verdicts are per clip (written by qc[], never cloned into arms)', () => {
+    const columns = ['id', 'line', 'decision', 'qc_status', 'qc_retry_note'];
+    const base = { id: 'x', line: 'Hook A', decision: 'regen', qc_status: 'fail', qc_retry_note: 'change the hand' };
+    const out = makeVariants({ columns, base, column: 'line', values: ['Hook A', 'Hook B'], pairId: 'P01' });
+    for (const r of out.records) {
+        assert.equal(r.decision, undefined);
+        assert.equal(r.qc_status, undefined);
+        assert.equal(r.qc_retry_note, undefined);
+    }
+    // A QC result overrides the record's cell; without one the cell is kept.
+    const rows = exportRows({ columns, records: [base, base], qc: [{ decision: 'promote', qc_status: 'pass' }, null], preset: ugc });
+    const at = (r, name) => rows[r][rows[0].indexOf(name)];
+    assert.equal(at(1, 'decision'), 'promote');
+    assert.equal(at(1, 'qc_status'), 'pass');
+    assert.equal(at(2, 'decision'), 'regen');
+    assert.equal(at(1, 'qc_retry_note'), 'change the hand');
+    assert.ok(rows[0].includes('next_variable')); // missing QC columns appended once QC ran
+    assert.equal(exportRows({ columns, records: [base], preset: ugc })[0].includes('next_variable'), false);
+});

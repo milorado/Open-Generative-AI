@@ -1,0 +1,28 @@
+# Paths deploy/deploy.sh never copies to /opt/fal-studio. rsync --delete also
+# never deletes excluded paths on the server, so .env and data/ there are safe.
+# Patterns starting with / are anchored at the repo root.
+
+# Secrets and server-side state
+# every /.env* file (.env, .env.local, .env.example, ...)
+/.env*
+/data/
+
+# Built or installed inside the image
+node_modules/
+/.next/
+/out/
+/packages/studio/dist/
+
+# Upstream submodules that are not npm workspaces
+/packages/Vibe-Workflow/
+/packages/Open-Poe-AI/
+/packages/Open-AI-Design-Agent/
+
+# Local tooling and junk
+/.git/
+/.claude/
+/.vscode/
+/.idea/
+/release/
+*.log
+.DS_Store

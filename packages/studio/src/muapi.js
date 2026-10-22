@@ -19,7 +19,7 @@ const BASE_URL = (typeof window !== 'undefined' && window.location?.protocol?.st
     : 'https://api.muapi.ai';
 const PROXY_WF_BASE = '/api/workflow';
 
-// A 401 from our own API means the studio password session (middleware.js) is
+// A 401 from our own API means the studio password session (proxy.js) is
 // missing or expired: send the browser to the login page, which returns here.
 // 403 is a real refusal and is left to the caller's error handling.
 function notifyAuthRequired(status, detail) {
@@ -28,6 +28,19 @@ function notifyAuthRequired(status, detail) {
     const { pathname, search } = window.location;
     if (pathname === '/login') return;
     window.location.assign(`/login?next=${encodeURIComponent(pathname + search)}`);
+}
+
+// A 402 from our gateway means a spend cap refused the request before anything
+// was sent to the provider (lib/spend). Its JSON `error` is already a readable
+// sentence ("Daily spend cap reached: $24.80 of $25 used today ..."), so it
+// becomes the Error message as-is; the details ride along on error.spend.
+function spendCapError(errText) {
+    let body = null;
+    try { body = JSON.parse(errText); } catch { /* not JSON */ }
+    const error = new Error(body?.error || 'Spend cap reached: this request was not sent');
+    error.status = 402;
+    error.spend = body;
+    return error;
 }
 
 async function pollForResult(requestId, key, maxAttempts = 900, interval = 2000) {
@@ -47,6 +60,7 @@ async function pollForResult(requestId, key, maxAttempts = 900, interval = 2000)
         if (!response.ok) {
             const errText = await response.text();
             if (response.status >= 500) continue;
+            if (response.status === 402) throw spendCapError(errText);
             notifyAuthRequired(response.status, errText);
             throw new Error(`Poll Failed: ${response.status} - ${errText.slice(0, 100)}`);
         }
@@ -75,6 +89,7 @@ async function submitAndPoll(endpoint, payload, key, onRequestId, maxAttempts = 
     });
     if (!response.ok) {
         const errText = await response.text();
+        if (response.status === 402) throw spendCapError(errText);
         notifyAuthRequired(response.status, errText);
         throw new Error(`API Request Failed: ${response.status} ${response.statusText} - ${errText.slice(0, 100)}`);
     }

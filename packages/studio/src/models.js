@@ -1,3 +1,11 @@
+import {
+  higgsfieldT2iModels,
+  higgsfieldI2iModels,
+  higgsfieldT2vModels,
+  higgsfieldV2vModels,
+  higgsfieldRecastModels,
+} from './higgsfieldModels.js';
+
 // Curated model catalog, served through our fal gateway (app/api/api/v1).
 //
 // Each entry's `endpoint` is what the studio posts to /api/v1/{endpoint}.
@@ -107,7 +115,7 @@ export const t2iModels = [
     family: 'flux',
     provider: 'blackforest',
     provider_name: 'Black Forest Labs',
-    description: 'Very cheap and fast ($0.011/MP); used for storyboard sketches.',
+    description: 'Very cheap and fast ($0.006/MP); used for storyboard sketches.',
     inputs: { prompt, aspect_ratio: aspect(SIZE_RATIOS) },
     fal: { id: 'fal-ai/flux-2/klein/9b', fields: ['prompt', 'image_size', 'seed'], size: 'image_size' },
   },
@@ -660,11 +668,48 @@ export const audioModels = [
   },
 ];
 
-// Every model the gateway may run, keyed by endpoint.
+// ── Utility Models ────────────────────────────────────────────────────────
+// Server-side helpers that no studio lists as a model picker. Clipping
+// (lib/clipping/fal.js) transcribes with Scribe v2 for word timestamps.
+export const utilityModels = [
+  {
+    id: 'elevenlabs-scribe-v2',
+    name: 'ElevenLabs Scribe v2 (speech to text)',
+    endpoint: 'elevenlabs-scribe-v2',
+    family: 'elevenlabs',
+    description: 'Transcription with word-level timestamps (used by the Clipping studio).',
+    hasPrompt: false,
+    required: ['audio_url'],
+    inputs: {
+      audio_url: { name: 'audio_url', title: 'Audio', type: 'string', field: 'audio' },
+      language_code: { name: 'language_code', title: 'Language', type: 'string', description: 'ISO 639 code; empty = auto-detect.' },
+    },
+    fal: {
+      id: 'fal-ai/elevenlabs/speech-to-text/scribe-v2',
+      fields: ['audio_url', 'language_code', 'diarize', 'tag_audio_events'],
+      defaults: { diarize: false, tag_audio_events: false },
+    },
+  },
+];
+
+// Every model the fal gateway may run, keyed by endpoint.
 export const gatewayModels = Object.fromEntries(
-  [...t2iModels, ...i2iModels, ...t2vModels, ...i2vModels, ...referenceModels, ...v2vModels, ...lipsyncModels, ...translateModels, ...recastModels, ...audioModels]
+  [...t2iModels, ...i2iModels, ...t2vModels, ...i2vModels, ...referenceModels, ...v2vModels, ...lipsyncModels, ...translateModels, ...recastModels, ...audioModels, ...utilityModels]
     .map((m) => [m.endpoint, m]),
 );
+
+// Higgsfield-only models run on the optional Higgsfield backend
+// (lib/higgsfield, HIGGSFIELD_API_KEY/SECRET). They join the studio pickers only
+// when NEXT_PUBLIC_HIGGSFIELD_MODELS=1, after gatewayModels above is built, so
+// they never reach the fal gateway. Restyle needs a preset_id the Video Studio
+// can't pick, so it stays out of the pickers.
+if (process.env.NEXT_PUBLIC_HIGGSFIELD_MODELS === '1') {
+  t2iModels.push(...higgsfieldT2iModels);
+  i2iModels.push(...higgsfieldI2iModels);
+  t2vModels.push(...higgsfieldT2vModels);
+  v2vModels.push(...higgsfieldV2vModels.filter((m) => m.id !== 'hf-genjutsu-restyle'));
+  recastModels.push(...higgsfieldRecastModels);
+}
 
 export const getModelById = (id) => t2iModels.find(m => m.id === id);
 
