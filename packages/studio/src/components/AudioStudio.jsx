@@ -890,8 +890,8 @@ export default function AudioStudio({
                 );
               }
 
-              // Prompt / Textarea Input
-              if (key === "prompt") {
+              // Prompt / Textarea Input (any field marked `multiline` in the catalog)
+              if (key === "prompt" || schema.multiline) {
                 return (
                   <div key={key} className="space-y-2">
                     <label className="block text-xs font-bold text-zinc-200 uppercase tracking-wider">

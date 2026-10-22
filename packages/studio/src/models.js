@@ -100,6 +100,17 @@ export const t2iModels = [
     inputs: { prompt, aspect_ratio: aspect(SIZE_RATIOS), quality: { name: 'quality', title: 'Quality', type: 'string', enum: ['high', 'medium', 'low'], default: 'high' } },
     fal: { id: 'openai/gpt-image-2', fields: ['prompt', 'image_size', 'quality'], size: 'image_size' },
   },
+  {
+    id: 'flux-2-klein',
+    name: 'FLUX 2 Klein',
+    endpoint: 'flux-2-klein',
+    family: 'flux',
+    provider: 'blackforest',
+    provider_name: 'Black Forest Labs',
+    description: 'Very cheap and fast ($0.011/MP); used for storyboard sketches.',
+    inputs: { prompt, aspect_ratio: aspect(SIZE_RATIOS) },
+    fal: { id: 'fal-ai/flux-2/klein/9b', fields: ['prompt', 'image_size', 'seed'], size: 'image_size' },
+  },
 ];
 
 // ==========================================
@@ -164,6 +175,19 @@ export const i2iModels = [
     imageField: 'image_url',
     inputs: { prompt, aspect_ratio: aspect(['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9']) },
     fal: { id: 'fal-ai/flux-pro/kontext', fields: ['prompt', 'image_url', 'aspect_ratio', 'seed'] },
+  },
+  {
+    id: 'flux-2-klein-edit',
+    name: 'FLUX 2 Klein Edit',
+    endpoint: 'flux-2-klein-edit',
+    family: 'flux',
+    provider: 'blackforest',
+    provider_name: 'Black Forest Labs',
+    description: 'Very cheap edits with references ($0.011/MP in and out); used for storyboard sketches.',
+    imageField: 'images_list',
+    maxImages: 4,
+    inputs: { prompt, aspect_ratio: aspect(SIZE_RATIOS) },
+    fal: { id: 'fal-ai/flux-2/klein/9b/edit', fields: ['prompt', 'image_urls', 'image_size', 'seed'], images: 'image_urls', size: 'image_size' },
   },
 ];
 
@@ -453,6 +477,8 @@ export const recastModels = [
 // Audio Studio renders `inputs` as a form and posts the values as-is, so the
 // input names here are the fal field names.
 const ELEVEN_VOICES = ['Rachel', 'Aria', 'Roger', 'Sarah', 'Laura', 'Charlie', 'George', 'Callum', 'River', 'Liam', 'Charlotte', 'Alice', 'Matilda', 'Will', 'Jessica', 'Eric', 'Chris', 'Brian', 'Daniel', 'Lily', 'Bill'];
+// Kokoro American-English voice ids (af_ female, am_ male).
+const KOKORO_EN_VOICES = ['af_heart', 'af_alloy', 'af_aoede', 'af_bella', 'af_jessica', 'af_kore', 'af_nicole', 'af_nova', 'af_river', 'af_sarah', 'af_sky', 'am_adam', 'am_echo', 'am_eric', 'am_fenrir', 'am_liam', 'am_michael', 'am_onyx', 'am_puck', 'am_santa'];
 
 export const audioModels = [
   {
@@ -463,7 +489,7 @@ export const audioModels = [
     description: 'Text to speech with ElevenLabs Eleven v4.',
     required: ['text'],
     inputs: {
-      text: { name: 'text', title: 'Text', type: 'string', description: 'What the voice should say.' },
+      text: { name: 'text', title: 'Text', type: 'string', multiline: true, description: 'What the voice should say.' },
       voice: { name: 'voice', title: 'Voice', type: 'string', enum: ELEVEN_VOICES, default: 'Rachel' },
       stability: { name: 'stability', title: 'Stability', type: 'float', minValue: 0, maxValue: 1, step: 0.05, default: 0.5 },
       similarity_boost: { name: 'similarity_boost', title: 'Similarity Boost', type: 'float', minValue: 0, maxValue: 1, step: 0.05, default: 0.75 },
@@ -497,6 +523,94 @@ export const audioModels = [
       loop: { name: 'loop', title: 'Loop', type: 'boolean', default: false },
     },
     fal: { id: 'fal-ai/elevenlabs/sound-effects/v2', fields: ['text', 'duration_seconds', 'loop'] },
+  },
+  {
+    id: 'kokoro-en',
+    name: 'Kokoro TTS (English)',
+    endpoint: 'kokoro-en',
+    family: 'kokoro',
+    description: 'Cheap open-weights voice for drafts and scratch narration (American English).',
+    required: ['prompt'],
+    inputs: {
+      prompt: { name: 'prompt', title: 'Text', type: 'string', description: 'What the voice should say.' },
+      voice: { name: 'voice', title: 'Voice', type: 'string', enum: KOKORO_EN_VOICES, default: 'af_heart' },
+      speed: { name: 'speed', title: 'Speed', type: 'float', minValue: 0.5, maxValue: 2, step: 0.05, default: 1 },
+    },
+    fal: { id: 'fal-ai/kokoro/american-english', fields: ['prompt', 'voice', 'speed'] },
+  },
+  {
+    id: 'kokoro-fr',
+    name: 'Kokoro TTS (French)',
+    endpoint: 'kokoro-fr',
+    family: 'kokoro',
+    description: 'Cheap open-weights French voice (one voice, ff_siwis).',
+    required: ['prompt'],
+    inputs: {
+      prompt: { name: 'prompt', title: 'Texte', type: 'string', description: 'Ce que la voix doit dire.' },
+      speed: { name: 'speed', title: 'Speed', type: 'float', minValue: 0.5, maxValue: 2, step: 0.05, default: 1 },
+    },
+    fal: { id: 'fal-ai/kokoro/french', fields: ['prompt', 'voice', 'speed'], defaults: { voice: 'ff_siwis' } },
+  },
+  {
+    id: 'ace-step-music',
+    name: 'ACE-Step Music',
+    endpoint: 'ace-step-music',
+    family: 'ace-step',
+    description: 'Open-weights music from genre tags and your own lyrics (use [inst] for instrumental).',
+    required: ['tags'],
+    inputs: {
+      tags: { name: 'tags', title: 'Style tags', type: 'string', description: 'Comma-separated genres, instruments, mood: "lofi, hiphop, warm keys, chill".' },
+      lyrics: { name: 'lyrics', title: 'Lyrics', type: 'string', multiline: true, description: 'Optional. Use [verse], [chorus] markers, or [inst] for instrumental.' },
+      duration: { name: 'duration', title: 'Duration (s)', type: 'int', minValue: 5, maxValue: 240, step: 5, default: 60 },
+    },
+    fal: { id: 'fal-ai/ace-step', fields: ['tags', 'lyrics', 'duration'] },
+  },
+  {
+    id: 'ace-step-prompt-music',
+    name: 'ACE-Step Music (from prompt)',
+    endpoint: 'ace-step-prompt-music',
+    family: 'ace-step',
+    description: 'Describe the song; ACE-Step writes the tags and lyrics itself.',
+    required: ['prompt'],
+    inputs: {
+      prompt: { name: 'prompt', title: 'Prompt', type: 'string', description: 'Genre, mood, instruments, what the song is about.' },
+      duration: { name: 'duration', title: 'Duration (s)', type: 'int', minValue: 5, maxValue: 240, step: 5, default: 60 },
+      instrumental: { name: 'instrumental', title: 'Instrumental only', type: 'boolean', default: false },
+    },
+    fal: { id: 'fal-ai/ace-step/prompt-to-audio', fields: ['prompt', 'duration', 'instrumental'] },
+  },
+  {
+    id: 'ace-step-inpaint',
+    name: 'ACE-Step Redo Section',
+    endpoint: 'ace-step-inpaint',
+    family: 'ace-step',
+    description: 'Regenerate one time range of a track and keep the rest.',
+    required: ['audio_url', 'tags'],
+    inputs: {
+      audio_url: { name: 'audio_url', title: 'Track', type: 'string', field: 'audio' },
+      tags: { name: 'tags', title: 'Style tags', type: 'string', description: 'Style for the new section, e.g. "big drum fill, rising synth".' },
+      lyrics: { name: 'lyrics', title: 'Lyrics', type: 'string', multiline: true, description: 'Optional lyrics for the section.' },
+      start_time: { name: 'start_time', title: 'From (s)', type: 'float', minValue: 0, maxValue: 240, step: 0.5, default: 0 },
+      end_time: { name: 'end_time', title: 'To (s)', type: 'float', minValue: 0, maxValue: 240, step: 0.5, default: 30 },
+      variance: { name: 'variance', title: 'Variance', type: 'float', minValue: 0, maxValue: 1, step: 0.05, default: 0.5 },
+    },
+    fal: { id: 'fal-ai/ace-step/audio-inpaint', fields: ['audio_url', 'tags', 'lyrics', 'start_time', 'end_time', 'variance'] },
+  },
+  {
+    id: 'ace-step-extend',
+    name: 'ACE-Step Extend',
+    endpoint: 'ace-step-extend',
+    family: 'ace-step',
+    description: 'Add new music before and/or after a track.',
+    required: ['audio_url', 'tags'],
+    inputs: {
+      audio_url: { name: 'audio_url', title: 'Track', type: 'string', field: 'audio' },
+      tags: { name: 'tags', title: 'Style tags', type: 'string', description: 'Style for the added music.' },
+      lyrics: { name: 'lyrics', title: 'Lyrics', type: 'string', multiline: true, description: 'Optional lyrics for the added part.' },
+      extend_before_duration: { name: 'extend_before_duration', title: 'Add before (s)', type: 'float', minValue: 0, maxValue: 107, step: 1, default: 0 },
+      extend_after_duration: { name: 'extend_after_duration', title: 'Add after (s)', type: 'float', minValue: 0, maxValue: 107, step: 1, default: 30 },
+    },
+    fal: { id: 'fal-ai/ace-step/audio-outpaint', fields: ['audio_url', 'tags', 'lyrics', 'extend_before_duration', 'extend_after_duration'] },
   },
 ];
 

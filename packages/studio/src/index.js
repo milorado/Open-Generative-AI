@@ -9,6 +9,7 @@ export { default as AudioStudio } from './components/AudioStudio';
 export { default as MarketingStudio } from './components/MarketingStudio';
 export { default as AiInfluencerStudio } from './components/AiInfluencerStudio';
 export { default as PresetsStudio } from './components/PresetsStudio';
+export { default as StoryboardStudio } from './components/StoryboardStudio';
 export { default as BatchStudio } from './components/BatchStudio';
 // Clipping, Vibe Motion, Workflow, Agent, Design Agent, Apps and MCP CLI studios
 // depend on MuAPI-hosted services and are not exported until they run on our backend.

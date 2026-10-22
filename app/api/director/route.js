@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
+import { AnthropicError, sendMessages } from '@/lib/anthropic';
 import {
-    ANTHROPIC_URL,
     DirectorError,
     buildDirectorRequest,
     parseDirectorResponse,
@@ -39,33 +39,13 @@ export async function POST(request) {
     }
 
     const { headers, body: payload } = buildDirectorRequest(input);
-    let response;
     try {
-        response = await fetch(ANTHROPIC_URL, {
-            method: 'POST',
-            headers: { ...headers, 'x-api-key': apiKey },
-            body: JSON.stringify(payload),
-            signal: AbortSignal.timeout(TIMEOUT_MS),
-        });
-    } catch (error) {
-        const timedOut = error?.name === 'TimeoutError';
-        return NextResponse.json({ error: timedOut ? 'The director timed out' : 'Could not reach the director' }, { status: timedOut ? 504 : 502 });
-    }
-
-    const data = await response.json().catch(() => null);
-    if (!response.ok) {
-        const message = data?.error?.message || `Director request failed (${response.status})`;
-        // Busy/rate-limited is worth retrying; anything else (including a
-        // rejected key) is the server's problem, not the caller's. 503 is kept
-        // for "no key configured", which the studio uses to hide the button.
-        const status = response.status === 429 || response.status === 529 ? 429 : 502;
-        return NextResponse.json({ error: message }, { status });
-    }
-
-    try {
+        const data = await sendMessages({ apiKey, headers, body: payload, timeoutMs: TIMEOUT_MS, label: 'director' });
         return NextResponse.json({ prompt: parseDirectorResponse(data) });
     } catch (error) {
-        if (error instanceof DirectorError) return NextResponse.json({ error: error.message }, { status: error.status });
+        if (error instanceof AnthropicError || error instanceof DirectorError) {
+            return NextResponse.json({ error: error.message }, { status: error.status });
+        }
         throw error;
     }
 }
