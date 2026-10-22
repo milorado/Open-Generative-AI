@@ -20,6 +20,8 @@ import {
   promptControlClassName,
   promptMediaButtonClassName,
 } from "./prompt/PromptComposer.jsx";
+import StudioHeroCards from "./StudioHeroCards.jsx";
+import LocalThumb, { localMediaItems } from "./LocalThumb.jsx";
 
 const SCROLLBAR_STYLE = `
   .custom-scrollbar-thin::-webkit-scrollbar {
@@ -82,28 +84,36 @@ const RefIcon = () => (
   </svg>
 );
 
+const VideoRefIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+    <polygon points="23 7 16 12 23 17 23 7" />
+    <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+  </svg>
+);
+
 // ── Assets ───────────────────────────────────────────────────────────────────
 
-const ASSETS = {
-  avatar: [
-    { id: "aa252283-8591-4d14-91a8-41ce54187992", name: "Priya", url: "https://d3adwkbyhxyrtq.cloudfront.net/web-app/Priya.webp" },
-    { id: "ba6c9b18-f79c-4dab-9649-88a181d0a038", name: "Elena", url: "https://d3adwkbyhxyrtq.cloudfront.net/web-app/Elena.webp" },
-    { id: "30e2cadd-987c-4a7a-81c3-094d4fb3a65e", name: "Kai", url: "https://d3adwkbyhxyrtq.cloudfront.net/web-app/Kai.webp" },
-    { id: "fbed59e1-4b8d-4625-9140-ef2044e0be72", name: "Sora", url: "https://d3adwkbyhxyrtq.cloudfront.net/web-app/Sora.webp" },
-    { id: "bcd9e6ee-c000-48e6-9f4b-a20fc2a674f7", name: "Minji", url: "https://d3adwkbyhxyrtq.cloudfront.net/web-app/Minji.webp" },
-    { id: "1da384ed-3856-45e4-bf4c-a496c7aa95ff", name: "Margot", url: "https://d3adwkbyhxyrtq.cloudfront.net/web-app/Margot.webp" },
-    { id: "b799c8f5-fb6e-4905-b33b-cdefac153ec3", name: "Niko", url: "https://d3adwkbyhxyrtq.cloudfront.net/web-app/Niko.webp" },
-    { id: "b6971dd4-55fa-4e64-b318-392b16504284", name: "Jin", url: "https://d3adwkbyhxyrtq.cloudfront.net/web-app/Jin.webp" }
-  ],
-  ugc: [
-    { id: 1, name: "UGC", url: "https://d3adwkbyhxyrtq.cloudfront.net/web-app/ugc.mp4" },
-    { id: 2, name: "Tutorial", url: "https://d3adwkbyhxyrtq.cloudfront.net/web-app/ugc_how_to.mp4" },
-    { id: 3, name: "Unboxing", url: "https://d3adwkbyhxyrtq.cloudfront.net/web-app/ugc_unboxing.mp4" },
-    { id: 4, name: "Hyper Motion", url: "https://d3adwkbyhxyrtq.cloudfront.net/web-app/hyper-motion-mini.mp4" },
-    { id: 5, name: "Product Review", url: "https://d3adwkbyhxyrtq.cloudfront.net/web-app/product_review.mp4" },
-    { id: 6, name: "TV Spot", url: "https://d3adwkbyhxyrtq.cloudfront.net/web-app/tv-spot-mini.mp4" }
-  ]
+// Format cards and avatar presets are our own files under public/marketing/
+// (declared in localMedia.manifest.json; generate them with
+// `node scripts/generate-thumbnails.mjs --only=marketing`). Nothing here points at
+// third-party hosted media, and no reference video is sent unless the user uploads one.
+const FORMAT_HINTS = {
+  ugc: "authentic handheld smartphone UGC style, creator talking to camera",
+  tutorial: "step-by-step how-to tutorial, clear demonstration of the product in use",
+  unboxing: "unboxing video, hands opening the package and revealing the product",
+  "hyper-motion": "high-energy hyper motion product ad, fast dynamic camera moves",
+  "product-review": "honest product review, presenter holding the product and talking to camera",
+  "tv-spot": "polished cinematic TV commercial spot",
 };
+
+const ASSETS = {
+  avatar: localMediaItems("marketing-avatars").map((a) => ({ id: a.id, name: a.label, url: a.url })),
+  ugc: localMediaItems("marketing-formats").map((f) => ({ id: f.id, name: f.label, url: f.url, hint: FORMAT_HINTS[f.id] })),
+};
+
+// Older saved sessions stored demo URLs from the upstream project's bucket.
+const LEGACY_DEMO_MEDIA = /cloudfront\.net\/web-app\//;
+const isLegacyDemoUrl = (url) => typeof url === "string" && LEGACY_DEMO_MEDIA.test(url);
 
 const OPTIONS = {
   ratio: ["9:16", "3:4", "4:3", "16:9", "1:1"],
@@ -113,7 +123,7 @@ const OPTIONS = {
 
 // ── Components ───────────────────────────────────────────────────────────────
 
-function UploadSlot({ icon, url, progress, label, onUpload, onClear, multiple = false, images = [] }) {
+function UploadSlot({ icon, url, progress, label, onUpload, onClear, multiple = false, images = [], accept = "image/*", isVideo = false }) {
   const inputRef = useRef(null);
   
   return (
@@ -129,7 +139,7 @@ function UploadSlot({ icon, url, progress, label, onUpload, onClear, multiple = 
         <input 
           ref={inputRef} 
           type="file" 
-          accept="image/*"
+          accept={accept}
           className="hidden" 
           multiple={multiple}
           onChange={(e) => onUpload(e)} 
@@ -141,7 +151,11 @@ function UploadSlot({ icon, url, progress, label, onUpload, onClear, multiple = 
           </div>
         ) : url ? (
           <div className="w-full h-full rounded-full overflow-hidden border border-black/20">
-            <img src={url} className="w-full h-full object-cover" alt={label} />
+            {isVideo ? (
+              <video src={url} muted playsInline className="w-full h-full object-cover" />
+            ) : (
+              <img src={url} className="w-full h-full object-cover" alt={label} />
+            )}
           </div>
         ) : (
           <div className="text-white/40 group-hover:text-primary transition-colors">
@@ -163,7 +177,7 @@ function UploadSlot({ icon, url, progress, label, onUpload, onClear, multiple = 
   );
 }
 
-function Dropdown({ isOpen, title, items, selectedId, onSelect, onClose, isVideo = false, onPreview = null }) {
+function Dropdown({ isOpen, title, items, selectedId, onSelect, onClose, tall = false, onPreview = null, thumbSet }) {
   const ref = useRef(null);
   
   useEffect(() => {
@@ -189,10 +203,10 @@ function Dropdown({ isOpen, title, items, selectedId, onSelect, onClose, isVideo
             key={item.id}
             onClick={() => onSelect(item)}
             className={`relative rounded overflow-hidden border-2 transition-all group cursor-pointer ${
-              selectedId === item.id || selectedId === item.url ? 'border-primary shadow-glow' : 'border-white/5 hover:border-white/20'
+              selectedId === item.id ? 'border-primary shadow-glow' : 'border-white/5 hover:border-white/20'
             }`}
           >
-            {onPreview && !isVideo && (
+            {onPreview && (
               <button
                 type="button"
                 title="Enlarge preview"
@@ -211,15 +225,13 @@ function Dropdown({ isOpen, title, items, selectedId, onSelect, onClose, isVideo
               </button>
             )}
 
-            {isVideo ? (
-              <video src={item.url} autoPlay loop muted className="w-full aspect-[3/4] object-cover group-hover:scale-105 transition-all duration-500" />
-            ) : (
-              <img src={item.url} className="w-full aspect-square object-cover group-hover:scale-105 transition-all duration-500" alt={item.name} />
-            )}
-            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex items-end p-2 opacity-0 group-hover:opacity-100 transition-opacity">
+            <div className={`w-full ${tall ? "aspect-[3/4]" : "aspect-square"} group-hover:scale-105 transition-all duration-500`}>
+              <LocalThumb set={thumbSet} id={item.id} src={item.url} label={item.name} />
+            </div>
+            <div className={`absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex items-end p-2 transition-opacity ${item.url ? "opacity-0 group-hover:opacity-100" : "opacity-0"}`}>
               <span className="text-[9px] font-black text-white uppercase tracking-tight">{item.name}</span>
             </div>
-            {(selectedId === item.id || selectedId === item.url) && (
+            {selectedId === item.id && (
               <div className="absolute top-1.5 right-1.5 w-4 h-4 bg-primary rounded-full flex items-center justify-center shadow-lg">
                 <CheckSvg />
               </div>
@@ -273,12 +285,14 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
   const [prompt, setPrompt] = useState("");
   const [productImage, setProductImage] = useState(null);
   const [avatarImage, setAvatarImage] = useState(null);
+  const [avatarPresetId, setAvatarPresetId] = useState(null);
   const [additionalImages, setAdditionalImages] = useState([]);
+  // Optional reference clip. Only a file the user uploads is ever sent.
+  const [referenceVideo, setReferenceVideo] = useState(null);
   
   const [params, setParams] = useState({
     ratio: "9:16",
-    format: ASSETS.ugc[0].name,
-    videoUrl: ASSETS.ugc[0].url,
+    format: ASSETS.ugc[0].id,
     res: "1080p",
     duration: 5
   });
@@ -287,12 +301,13 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
   const history = historyItems ?? localHistory;
   const [isGenerating, setIsGenerating] = useState(false);
   const [dropdown, setDropdown] = useState(null); // 'format' | 'avatar' | 'ratio' | 'res' | 'duration'
-  const [uploadProgress, setUploadProgress] = useState({ product: 0, avatar: 0, additional: 0 });
+  const [uploadProgress, setUploadProgress] = useState({ product: 0, avatar: 0, additional: 0, video: 0 });
   const [fullscreenUrl, setFullscreenUrl] = useState(null);
   const [previewAvatar, setPreviewAvatar] = useState(null);
   const [slideDirection, setSlideDirection] = useState("next"); // 'next' | 'prev'
 
   const textareaRef = useRef(null);
+  const presetUploadsRef = useRef({}); // avatar preset id -> uploaded fal URL
 
   // ── Persistence ───────────────────────────────────────────────────────────
 
@@ -302,10 +317,19 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
       if (stored) {
         const data = JSON.parse(stored);
         if (data.prompt) setPrompt(data.prompt);
-        if (data.params) setParams(data.params);
+        if (data.params) {
+          // Drop the old default reference clip (videoUrl) and name-based formats.
+          const { videoUrl, ...rest } = data.params;
+          const format = ASSETS.ugc.find(f => f.id === rest.format || f.name === rest.format)?.id || ASSETS.ugc[0].id;
+          setParams(prev => ({ ...prev, ...rest, format }));
+        }
         if (data.productImage) setProductImage(data.productImage);
-        if (data.avatarImage) setAvatarImage(data.avatarImage);
-        if (data.additionalImages) setAdditionalImages(data.additionalImages);
+        if (data.avatarImage && !isLegacyDemoUrl(data.avatarImage)) {
+          setAvatarImage(data.avatarImage);
+          if (data.avatarPresetId) setAvatarPresetId(data.avatarPresetId);
+        }
+        if (data.referenceVideo && !isLegacyDemoUrl(data.referenceVideo)) setReferenceVideo(data.referenceVideo);
+        if (data.additionalImages) setAdditionalImages(data.additionalImages.filter(u => !isLegacyDemoUrl(u)));
         if (data.localHistory) setLocalHistory(data.localHistory);
         else if (data.history) setLocalHistory(data.history);
       }
@@ -314,11 +338,11 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      const state = { prompt, params, productImage, avatarImage, additionalImages, localHistory };
+      const state = { prompt, params, productImage, avatarImage, avatarPresetId, referenceVideo, additionalImages, localHistory };
       localStorage.setItem(PERSIST_KEY, JSON.stringify(state));
     }, 500);
     return () => clearTimeout(timer);
-  }, [prompt, params, productImage, avatarImage, additionalImages, localHistory]);
+  }, [prompt, params, productImage, avatarImage, avatarPresetId, referenceVideo, additionalImages, localHistory]);
 
   // ── Handlers ───────────────────────────────────────────────────────────────
 
@@ -357,11 +381,47 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
       try {
         const url = await uploadFile(apiKey, file, (pct) => setUploadProgress(p => ({ ...p, [target]: pct })));
         if (target === 'product') setProductImage(url);
-        else setAvatarImage(url);
+        else if (target === 'video') setReferenceVideo(url);
+        else { setAvatarImage(url); setAvatarPresetId(null); }
       } catch (err) { alert(err.message); }
     }
     setUploadProgress(p => ({ ...p, [target]: 0 }));
+    e.target.value = "";
   };
+
+  // Avatar presets are local files; the generator needs a public URL, so the
+  // picked preset is uploaded to our fal storage once and that URL is reused.
+  const selectAvatarPreset = async (preset) => {
+    if (!preset?.url) {
+      alert(`The "${preset?.name || "avatar"}" preset image has not been generated yet. Run scripts/generate-thumbnails.mjs --only=marketing, or upload your own avatar.`);
+      return;
+    }
+    const cached = presetUploadsRef.current[preset.id];
+    if (cached) {
+      setAvatarImage(cached);
+      setAvatarPresetId(preset.id);
+      return;
+    }
+    try {
+      setUploadProgress(p => ({ ...p, avatar: 1 }));
+      const res = await fetch(preset.url);
+      if (!res.ok) throw new Error(`Could not load avatar preset (${res.status})`);
+      const blob = await res.blob();
+      const ext = preset.url.split(".").pop() || "jpg";
+      const file = new File([blob], `avatar-${preset.id}.${ext}`, { type: blob.type || "image/jpeg" });
+      const url = await uploadFile(apiKey, file, (pct) => setUploadProgress(p => ({ ...p, avatar: Math.max(1, pct) })));
+      presetUploadsRef.current[preset.id] = url;
+      setAvatarImage(url);
+      setAvatarPresetId(preset.id);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setUploadProgress(p => ({ ...p, avatar: 0 }));
+    }
+  };
+
+  const selectedAvatarPreset = avatarPresetId ? ASSETS.avatar.find(a => a.id === avatarPresetId) : null;
+  const selectedFormat = ASSETS.ugc.find(f => f.id === params.format) || ASSETS.ugc[0];
 
   const handleGenerate = async () => {
     if (!prompt.trim()) return alert("Please enter an ad script.");
@@ -370,12 +430,12 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
     setIsGenerating(true);
     try {
       const result = await generateMarketingStudioAd(apiKey, {
-        prompt,
+        prompt: selectedFormat?.hint ? `${prompt.trim()}\n\nFormat: ${selectedFormat.hint}.` : prompt,
         aspect_ratio: params.ratio,
         duration: params.duration,
         resolution: params.res,
         images_list: [productImage, avatarImage, ...additionalImages].filter(Boolean),
-        video_files: params.videoUrl ? [params.videoUrl] : []
+        video_files: referenceVideo ? [referenceVideo] : []
       });
 
       if (result?.url) {
@@ -383,7 +443,7 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
           id: Date.now(),
           url: result.url,
           prompt,
-          format: params.format,
+          format: selectedFormat?.name,
           timestamp: new Date().toISOString()
         };
         if (!historyItems) {
@@ -497,37 +557,8 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center h-full animate-fade-in-up transition-all duration-700 min-h-[50vh]">
-            {/* Overlapping floating cards */}
-            <div className="flex items-center justify-center gap-1.5 md:gap-3 mb-10 select-none scale-90 sm:scale-100">
-              <div className="w-18 h-22 sm:w-24 sm:h-28 rounded-2xl border border-white/10 shadow-2xl -rotate-[12deg] transform hover:rotate-0 hover:scale-110 hover:z-20 transition-all duration-300 overflow-hidden bg-white/[0.01] flex-shrink-0">
-                <img
-                  src="https://d3adwkbyhxyrtq.cloudfront.net/webassets/videomodels/sdxl-image.avif"
-                  alt="Creative asset 1"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <div className="w-18 h-22 sm:w-24 sm:h-28 rounded-2xl border border-white/10 shadow-2xl -rotate-[4deg] transform hover:rotate-0 hover:scale-110 hover:z-20 transition-all duration-300 overflow-hidden bg-white/[0.01] -ml-3 sm:-ml-4 flex-shrink-0">
-                <img
-                  src="https://d3adwkbyhxyrtq.cloudfront.net/webassets/videomodels/chroma-image.avif"
-                  alt="Creative asset 2"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <div className="w-18 h-18 sm:w-24 sm:h-24 rounded-full border border-white/10 shadow-2xl rotate-[6deg] transform hover:rotate-0 hover:scale-110 hover:z-20 transition-all duration-300 overflow-hidden bg-white/[0.01] -ml-3 sm:-ml-4 flex-shrink-0">
-                <img
-                  src="https://d3adwkbyhxyrtq.cloudfront.net/webassets/videomodels/neta-lumina.avif"
-                  alt="Creative asset 3"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <div className="w-18 h-22 sm:w-24 sm:h-28 rounded-2xl border border-white/10 shadow-2xl rotate-[12deg] transform hover:rotate-0 hover:scale-110 hover:z-20 transition-all duration-300 overflow-hidden bg-white/[0.01] -ml-3 sm:-ml-4 flex-shrink-0">
-                <img
-                  src="https://d3adwkbyhxyrtq.cloudfront.net/webassets/videomodels/perfect-pony-xl.avif"
-                  alt="Creative asset 4"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-            </div>
+            {/* Overlapping floating cards (local files or gradient placeholders) */}
+            <StudioHeroCards />
 
             <h1 className="text-2xl sm:text-4xl md:text-5xl font-extrabold tracking-tight mb-4 text-center px-4 flex flex-col items-center">
               <span className="text-white font-black uppercase text-xl sm:text-3xl tracking-wide mb-1 opacity-90">START CREATING WITH</span>
@@ -607,6 +638,16 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
                     }
                   }} 
                 />
+                <UploadSlot 
+                  label="Reference video (optional)" 
+                  icon={<VideoRefIcon />} 
+                  url={referenceVideo} 
+                  progress={uploadProgress.video} 
+                  accept="video/*"
+                  isVideo
+                  onUpload={(e) => handleUpload(e, 'video')} 
+                  onClear={() => setReferenceVideo(null)} 
+                />
               </div>
 
               {/* Format Button */}
@@ -620,7 +661,7 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
                   <div className="w-4 h-4 bg-primary/10 rounded flex items-center justify-center border border-primary/20">
                     <span className="text-[8px] font-black text-primary uppercase">U</span>
                   </div>
-                  <span className={PROMPT_CONTROL_LABEL_CLASS}>{params.format}</span>
+                  <span className={PROMPT_CONTROL_LABEL_CLASS}>{selectedFormat?.name}</span>
                   <PromptChevronIcon />
                 </button>
                 <Dropdown 
@@ -628,9 +669,10 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
                   title="Video Format Presets"
                   items={ASSETS.ugc} 
                   selectedId={params.format}
-                  onSelect={(item) => setParams({ ...params, format: item.name, videoUrl: item.url })}
+                  onSelect={(item) => setParams({ ...params, format: item.id })}
                   onClose={() => setDropdown(null)}
-                  isVideo
+                  thumbSet="marketing-formats"
+                  tall
                 />
               </div>
 
@@ -642,11 +684,18 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
                     active: dropdown === "avatar",
                   })}
                 >
-                  <div className="w-4 h-4 rounded-full overflow-hidden border border-white/20 shadow-inner">
-                    <img src={avatarImage || ASSETS.avatar[0].url} className="w-full h-full object-cover" />
+                  <div className="w-4 h-4 rounded-full overflow-hidden border border-white/20 shadow-inner flex items-center justify-center text-white/50">
+                    {avatarImage ? (
+                      <img src={avatarImage} className="w-full h-full object-cover" alt="" />
+                    ) : (
+                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                        <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
+                        <circle cx="12" cy="7" r="4" />
+                      </svg>
+                    )}
                   </div>
                   <span className={PROMPT_CONTROL_LABEL_CLASS}>
-                    {ASSETS.avatar.find(a => a.url === avatarImage)?.name || "Select Avatar"}
+                    {uploadProgress.avatar > 0 ? "Uploading..." : selectedAvatarPreset?.name || (avatarImage ? "Custom Avatar" : "Select Avatar")}
                   </span>
                   <PromptChevronIcon />
                 </button>
@@ -657,7 +706,7 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
                     title="Enlarge selected avatar"
                     onClick={(e) => {
                       e.stopPropagation();
-                      const currentAvatar = ASSETS.avatar.find(a => a.url === avatarImage);
+                      const currentAvatar = selectedAvatarPreset;
                       if (currentAvatar) {
                         setPreviewAvatar(currentAvatar);
                       } else {
@@ -682,10 +731,11 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
                   isOpen={dropdown === 'avatar'} 
                   title="Avatar Presets"
                   items={ASSETS.avatar} 
-                  selectedId={avatarImage}
-                  onSelect={(item) => setAvatarImage(item.url)}
+                  selectedId={avatarPresetId}
+                  onSelect={(item) => selectAvatarPreset(item)}
                   onPreview={(item) => setPreviewAvatar(item)}
                   onClose={() => setDropdown(null)}
+                  thumbSet="marketing-avatars"
                 />
               </div>
 
@@ -865,11 +915,14 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
                 }}
                 className="hidden md:flex flex-col items-center opacity-50 hover:opacity-60 scale-75 hover:scale-80 transition-all duration-300 cursor-pointer select-none max-w-[15vw] max-h-[50vh] rounded-xl overflow-hidden border border-white/5 bg-[#0d0d0f]/50"
               >
-                <img
-                  src={ASSETS.avatar[(ASSETS.avatar.findIndex(a => a.id === previewAvatar.id) - 1 + ASSETS.avatar.length) % ASSETS.avatar.length].url}
-                  alt="Previous Avatar"
-                  className="w-full h-full object-cover aspect-[3/4]"
-                />
+                {(() => {
+                  const prev = ASSETS.avatar[(ASSETS.avatar.findIndex(a => a.id === previewAvatar.id) - 1 + ASSETS.avatar.length) % ASSETS.avatar.length];
+                  return (
+                    <div className="w-[12vw] aspect-[3/4]">
+                      <LocalThumb set="marketing-avatars" id={prev.id} src={prev.url} label={prev.name} alt="Previous Avatar" />
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
@@ -882,11 +935,17 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
               onClick={(e) => e.stopPropagation()}
             >
               <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-[#0d0d0f] shadow-2xl">
-                <img
-                  src={previewAvatar.url}
-                  alt={previewAvatar.name}
-                  className="max-w-[80vw] md:max-w-[40vw] max-h-[70vh] md:max-h-[65vh] object-contain"
-                />
+                {previewAvatar.url ? (
+                  <img
+                    src={previewAvatar.url}
+                    alt={previewAvatar.name}
+                    className="max-w-[80vw] md:max-w-[40vw] max-h-[70vh] md:max-h-[65vh] object-contain"
+                  />
+                ) : (
+                  <div className="w-[70vw] md:w-[30vw] max-w-[360px] aspect-[3/4]">
+                    <LocalThumb set="marketing-avatars" id={previewAvatar.id} label={`${previewAvatar.name} — not generated yet`} />
+                  </div>
+                )}
                 
                 {/* Overlay with Name of the Avatar */}
                 <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent p-4 pt-10 flex flex-col items-center justify-end gap-3">
@@ -898,7 +957,8 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
                   <button
                     type="button"
                     onClick={() => {
-                      setAvatarImage(previewAvatar.url);
+                      if (previewAvatar.id === "custom") setAvatarImage(previewAvatar.url);
+                      else selectAvatarPreset(previewAvatar);
                       setPreviewAvatar(null);
                       setDropdown(null);
                     }}
@@ -925,11 +985,14 @@ export default function MarketingStudio({ apiKey, droppedFiles, onFilesHandled, 
                 }}
                 className="hidden md:flex flex-col items-center opacity-50 hover:opacity-60 scale-75 hover:scale-80 transition-all duration-300 cursor-pointer select-none max-w-[15vw] max-h-[50vh] rounded-xl overflow-hidden border border-white/5 bg-[#0d0d0f]/50"
               >
-                <img
-                  src={ASSETS.avatar[(ASSETS.avatar.findIndex(a => a.id === previewAvatar.id) + 1) % ASSETS.avatar.length].url}
-                  alt="Next Avatar"
-                  className="w-full h-full object-cover aspect-[3/4]"
-                />
+                {(() => {
+                  const next = ASSETS.avatar[(ASSETS.avatar.findIndex(a => a.id === previewAvatar.id) + 1) % ASSETS.avatar.length];
+                  return (
+                    <div className="w-[12vw] aspect-[3/4]">
+                      <LocalThumb set="marketing-avatars" id={next.id} src={next.url} label={next.name} alt="Next Avatar" />
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>

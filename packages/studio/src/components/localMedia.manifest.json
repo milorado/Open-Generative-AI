@@ -1,0 +1,901 @@
+{
+  "//": "Local thumbnails for studio option tiles. `file` is null until scripts/generate-thumbnails.mjs has written public/<dir>/<id>.<ext>; tiles with no file render a gradient placeholder. Edit a prompt and delete the file to regenerate it.",
+  "sets": {
+    "influencer": {
+      "dir": "influencer",
+      "description": "AI Influencer Studio builder option tiles",
+      "image_size": {
+        "width": 512,
+        "height": 512
+      },
+      "aspect_ratio": "1:1",
+      "items": {
+        "human": {
+          "label": "Human",
+          "group": "Character Type",
+          "prompt": "Head-and-shoulders portrait of a fictional character, human features. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "elf": {
+          "label": "Elf",
+          "group": "Character Type",
+          "prompt": "Head-and-shoulders portrait of a fictional character, elf with pointed ears. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "alien": {
+          "label": "Alien",
+          "group": "Character Type",
+          "prompt": "Head-and-shoulders portrait of a fictional character, alien creature. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "amphibian": {
+          "label": "Amphibian",
+          "group": "Character Type",
+          "prompt": "Head-and-shoulders portrait of a fictional character, amphibian humanoid. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "reptile": {
+          "label": "Reptile",
+          "group": "Character Type",
+          "prompt": "Head-and-shoulders portrait of a fictional character, reptilian creature. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "mantis": {
+          "label": "Mantis",
+          "group": "Character Type",
+          "prompt": "Head-and-shoulders portrait of a fictional character, mantis hybrid character. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "bee": {
+          "label": "Bee",
+          "group": "Character Type",
+          "prompt": "Head-and-shoulders portrait of a fictional character, bee insect hybrid character. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "octopus": {
+          "label": "Octopus",
+          "group": "Character Type",
+          "prompt": "Head-and-shoulders portrait of a fictional character, aquatic octopus hybrid. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "crocodile": {
+          "label": "Crocodile",
+          "group": "Character Type",
+          "prompt": "Head-and-shoulders portrait of a fictional character, crocodile humanoid. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "iguana": {
+          "label": "Iguana",
+          "group": "Character Type",
+          "prompt": "Head-and-shoulders portrait of a fictional character, iguana humanoid. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "lizard": {
+          "label": "Lizard",
+          "group": "Character Type",
+          "prompt": "Head-and-shoulders portrait of a fictional character, lizard humanoid. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "rhinoceros_beetle": {
+          "label": "Beetle",
+          "group": "Character Type",
+          "prompt": "Head-and-shoulders portrait of a fictional character, rhinoceros beetle humanoid. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "ant": {
+          "label": "Ant",
+          "group": "Character Type",
+          "prompt": "Head-and-shoulders portrait of a fictional character, ant hybrid character. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "female": {
+          "label": "Female",
+          "group": "Gender",
+          "prompt": "Head-and-shoulders portrait of a fictional character, female. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "male": {
+          "label": "Male",
+          "group": "Gender",
+          "prompt": "Head-and-shoulders portrait of a fictional character, male. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "non_binary": {
+          "label": "Non-binary",
+          "group": "Gender",
+          "prompt": "Head-and-shoulders portrait of a fictional character, non-binary character. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "trans_man": {
+          "label": "Trans Man",
+          "group": "Gender",
+          "prompt": "Head-and-shoulders portrait of a fictional character, transgender man. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "trans_woman": {
+          "label": "Trans Woman",
+          "group": "Gender",
+          "prompt": "Head-and-shoulders portrait of a fictional character, transgender woman. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "african": {
+          "label": "African",
+          "group": "Ethnicity / Origin",
+          "prompt": "Head-and-shoulders portrait of a fictional person, african heritage. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "asian": {
+          "label": "Asian",
+          "group": "Ethnicity / Origin",
+          "prompt": "Head-and-shoulders portrait of a fictional person, East Asian supermodel, Korean K-Pop Idol phenotype. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "european": {
+          "label": "European",
+          "group": "Ethnicity / Origin",
+          "prompt": "Head-and-shoulders portrait of a fictional person, Scandinavian Supermodel. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "indian": {
+          "label": "Indian",
+          "group": "Ethnicity / Origin",
+          "prompt": "Head-and-shoulders portrait of a fictional person, south asian indian heritage. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "middle_eastern": {
+          "label": "Middle Eastern",
+          "group": "Ethnicity / Origin",
+          "prompt": "Head-and-shoulders portrait of a fictional person, middle eastern heritage. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "mixed": {
+          "label": "Mixed",
+          "group": "Ethnicity / Origin",
+          "prompt": "Head-and-shoulders portrait of a fictional person, multiracial mixed heritage. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eye_blue": {
+          "label": "Blue",
+          "group": "Eye Color",
+          "prompt": "Extreme close-up of a fictional character's eyes, striking blue eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eye_brown": {
+          "label": "Brown",
+          "group": "Eye Color",
+          "prompt": "Extreme close-up of a fictional character's eyes, warm brown eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eye_green": {
+          "label": "Green",
+          "group": "Eye Color",
+          "prompt": "Extreme close-up of a fictional character's eyes, emerald green eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eye_amber": {
+          "label": "Amber",
+          "group": "Eye Color",
+          "prompt": "Extreme close-up of a fictional character's eyes, amber eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eye_grey": {
+          "label": "Grey",
+          "group": "Eye Color",
+          "prompt": "Extreme close-up of a fictional character's eyes, grey eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eye_red": {
+          "label": "Red",
+          "group": "Eye Color",
+          "prompt": "Extreme close-up of a fictional character's eyes, red eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eye_purple": {
+          "label": "Purple",
+          "group": "Eye Color",
+          "prompt": "Extreme close-up of a fictional character's eyes, violet purple eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eye_black": {
+          "label": "Black",
+          "group": "Eye Color",
+          "prompt": "Extreme close-up of a fictional character's eyes, black eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eye_deep_brown": {
+          "label": "Deep Brown",
+          "group": "Eye Color",
+          "prompt": "Extreme close-up of a fictional character's eyes, deep dark brown eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eye_white": {
+          "label": "White",
+          "group": "Eye Color",
+          "prompt": "Extreme close-up of a fictional character's eyes, white eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eye_black_void": {
+          "label": "Solid Black",
+          "group": "Eye Color",
+          "prompt": "Extreme close-up of a fictional character's eyes, solid black void eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eye_white_void": {
+          "label": "Blind / Empty",
+          "group": "Eye Color",
+          "prompt": "Extreme close-up of a fictional character's eyes, blind empty white eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eyes_human": {
+          "label": "Human",
+          "group": "Eye Type",
+          "prompt": "Extreme close-up of a fictional character's eyes, normal human eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eyes_reptile": {
+          "label": "Reptile",
+          "group": "Eye Type",
+          "prompt": "Extreme close-up of a fictional character's eyes, reptile slit-pupil eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eyes_mechanical": {
+          "label": "Mechanical",
+          "group": "Eye Type",
+          "prompt": "Extreme close-up of a fictional character's eyes, mechanical cyborg eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eyes_different_colors": {
+          "label": "Heterochromia",
+          "group": "Eye Features",
+          "prompt": "Extreme close-up of a fictional character's eyes, heterochromia different eye colors. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eyes_blind": {
+          "label": "Blind Eye",
+          "group": "Eye Features",
+          "prompt": "Extreme close-up of a fictional character's eyes, one cloudy blind eye. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eyes_scarred": {
+          "label": "Scarred Eye",
+          "group": "Eye Features",
+          "prompt": "Extreme close-up of a fictional character's eyes, scar running across one eye. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "eyes_glowing": {
+          "label": "Glowing Eye",
+          "group": "Eye Features",
+          "prompt": "Extreme close-up of a fictional character's eyes, glowing magical eyes. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "mouth_small": {
+          "label": "Small Mouth",
+          "group": "Mouth & Teeth",
+          "prompt": "Close-up of a fictional character's lower face and mouth, small delicate mouth. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "mouth_large": {
+          "label": "Large Mouth",
+          "group": "Mouth & Teeth",
+          "prompt": "Close-up of a fictional character's lower face and mouth, wide expressive mouth. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "mouth_no_teeth": {
+          "label": "No Teeth",
+          "group": "Mouth & Teeth",
+          "prompt": "Close-up of a fictional character's lower face and mouth, no visible teeth. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "mouth_different_teeth": {
+          "label": "Unique Teeth",
+          "group": "Mouth & Teeth",
+          "prompt": "Close-up of a fictional character's lower face and mouth, unusual tooth structure. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "mouth_sharp_teeth": {
+          "label": "Sharp Teeth",
+          "group": "Mouth & Teeth",
+          "prompt": "Close-up of a fictional character's lower face and mouth, sharp predatory fangs. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "mouth_forked_tongue": {
+          "label": "Forked Tongue",
+          "group": "Mouth & Teeth",
+          "prompt": "Close-up of a fictional character's lower face and mouth, reptilian forked tongue. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "mouth_two_tongues": {
+          "label": "Two Tongues",
+          "group": "Mouth & Teeth",
+          "prompt": "Close-up of a fictional character's lower face and mouth, two separate tongues. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "ears_human": {
+          "label": "Human",
+          "group": "Ears",
+          "prompt": "Side-profile close-up of a fictional character's head, normal human ears. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "ears_elf": {
+          "label": "Elf Ears",
+          "group": "Ears",
+          "prompt": "Side-profile close-up of a fictional character's head, pointed elf ears. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "ears_no": {
+          "label": "No Ears",
+          "group": "Ears",
+          "prompt": "Side-profile close-up of a fictional character's head, no visible ears. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "ears_wings": {
+          "label": "Wing Ears",
+          "group": "Ears",
+          "prompt": "Side-profile close-up of a fictional character's head, wing ears. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "small_horns": {
+          "label": "Small Horns",
+          "group": "Horns",
+          "prompt": "Head-and-shoulders portrait of a fictional character with small horns on forehead. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "big_horns": {
+          "label": "Big Horns",
+          "group": "Horns",
+          "prompt": "Head-and-shoulders portrait of a fictional character with large curved horns. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "antlers": {
+          "label": "Antlers",
+          "group": "Horns",
+          "prompt": "Head-and-shoulders portrait of a fictional character with deer antlers on head. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "condition_vitiligo": {
+          "label": "Vitiligo",
+          "group": "Skin Conditions",
+          "prompt": "Close-up portrait of a fictional character showing vitiligo skin condition. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "condition_pigmentation": {
+          "label": "Pigmentation",
+          "group": "Skin Conditions",
+          "prompt": "Close-up portrait of a fictional character showing hyperpigmentation. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "condition_freckles": {
+          "label": "Freckles",
+          "group": "Skin Conditions",
+          "prompt": "Close-up portrait of a fictional character showing freckled skin. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "condition_birthmarks": {
+          "label": "Birthmarks",
+          "group": "Skin Conditions",
+          "prompt": "Close-up portrait of a fictional character showing visible birthmarks. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "condition_scars": {
+          "label": "Scars",
+          "group": "Skin Conditions",
+          "prompt": "Close-up portrait of a fictional character showing scarred skin. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "condition_burns": {
+          "label": "Burns",
+          "group": "Skin Conditions",
+          "prompt": "Close-up portrait of a fictional character showing burn marks on skin. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "condition_albinism": {
+          "label": "Albinism",
+          "group": "Skin Conditions",
+          "prompt": "Close-up portrait of a fictional character showing albinism pale white skin. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "condition_cracked": {
+          "label": "Cracked Skin",
+          "group": "Skin Conditions",
+          "prompt": "Close-up portrait of a fictional character showing cracked dry skin texture. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "condition_wrinkled": {
+          "label": "Wrinkled",
+          "group": "Skin Conditions",
+          "prompt": "Close-up portrait of a fictional character showing wrinkled aged skin. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "face_skin_human": {
+          "label": "Human Skin",
+          "group": "Face Skin Material",
+          "prompt": "Close-up portrait of a fictional character with smooth human skin. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "face_skin_scales": {
+          "label": "Scales",
+          "group": "Face Skin Material",
+          "prompt": "Close-up portrait of a fictional character with shimmering scales. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "face_skin_fur": {
+          "label": "Fur",
+          "group": "Face Skin Material",
+          "prompt": "Close-up portrait of a fictional character with soft fur covered face. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "face_skin_amphibian": {
+          "label": "Amphibian",
+          "group": "Face Skin Material",
+          "prompt": "Close-up portrait of a fictional character with smooth moist amphibian skin. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "face_skin_fish": {
+          "label": "Fish Skin",
+          "group": "Face Skin Material",
+          "prompt": "Close-up portrait of a fictional character with iridescent fish scale skin. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "face_skin_metallic": {
+          "label": "Metallic",
+          "group": "Face Skin Material",
+          "prompt": "Close-up portrait of a fictional character with polished metallic skin. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "face_pattern_solid": {
+          "label": "Solid",
+          "group": "Skin Pattern",
+          "prompt": "Close-up portrait of a fictional character with solid color skin. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "face_pattern_stripes": {
+          "label": "Stripes",
+          "group": "Skin Pattern",
+          "prompt": "Close-up portrait of a fictional character with exotic striped skin pattern. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "face_pattern_spots": {
+          "label": "Spots",
+          "group": "Skin Pattern",
+          "prompt": "Close-up portrait of a fictional character with dappled spotted skin. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "face_pattern_chess": {
+          "label": "Chess",
+          "group": "Skin Pattern",
+          "prompt": "Close-up portrait of a fictional character with checkerboard skin pattern. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "face_pattern_veins": {
+          "label": "Veins",
+          "group": "Skin Pattern",
+          "prompt": "Close-up portrait of a fictional character with translucent skin with neon veins. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "face_pattern_gradient": {
+          "label": "Gradient",
+          "group": "Skin Pattern",
+          "prompt": "Close-up portrait of a fictional character with gradient skin coloring. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "face_pattern_giraffe": {
+          "label": "Giraffe",
+          "group": "Skin Pattern",
+          "prompt": "Close-up portrait of a fictional character with giraffe print skin markings. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "body_slim": {
+          "label": "Slim",
+          "group": "Body Type",
+          "prompt": "Full-body shot of a fictional character standing, slim slender physique, plain fitted clothing. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "body_lean": {
+          "label": "Lean",
+          "group": "Body Type",
+          "prompt": "Full-body shot of a fictional character standing, lean toned physique, plain fitted clothing. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "body_athletic": {
+          "label": "Athletic",
+          "group": "Body Type",
+          "prompt": "Full-body shot of a fictional character standing, fit athletic body, plain fitted clothing. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "body_muscular": {
+          "label": "Muscular",
+          "group": "Body Type",
+          "prompt": "Full-body shot of a fictional character standing, strong muscular build, plain fitted clothing. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "body_curvy": {
+          "label": "Curvy",
+          "group": "Body Type",
+          "prompt": "Full-body shot of a fictional character standing, curvy body type, plain fitted clothing. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "body_heavy": {
+          "label": "Heavy",
+          "group": "Body Type",
+          "prompt": "Full-body shot of a fictional character standing, heavy set build, plain fitted clothing. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "body_skinny": {
+          "label": "Skinny",
+          "group": "Body Type",
+          "prompt": "Full-body shot of a fictional character standing, very skinny thin build, plain fitted clothing. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "left_arm_normal": {
+          "label": "Normal",
+          "group": "Left Arm",
+          "prompt": "Waist-up shot of a fictional character, focus on the normal left arm. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "left_arm_cute": {
+          "label": "Cute Prosthetic",
+          "group": "Left Arm",
+          "prompt": "Waist-up shot of a fictional character, focus on the stylish pink prosthetic left arm with cute stickers. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "left_arm_robotic": {
+          "label": "Robotic",
+          "group": "Left Arm",
+          "prompt": "Waist-up shot of a fictional character, focus on the robotic left arm. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "left_arm_prosthetic": {
+          "label": "Prosthetic",
+          "group": "Left Arm",
+          "prompt": "Waist-up shot of a fictional character, focus on the prosthetic left arm. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "left_arm_mechanical": {
+          "label": "Mechanical",
+          "group": "Left Arm",
+          "prompt": "Waist-up shot of a fictional character, focus on the mechanical left arm. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "left_arm_none": {
+          "label": "None",
+          "group": "Left Arm",
+          "prompt": "Waist-up shot of a fictional character, focus on the no left arm. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "right_arm_normal": {
+          "label": "Normal",
+          "group": "Right Arm",
+          "prompt": "Waist-up shot of a fictional character, focus on the normal right arm. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "right_arm_cute": {
+          "label": "Cute Prosthetic",
+          "group": "Right Arm",
+          "prompt": "Waist-up shot of a fictional character, focus on the stylish pink prosthetic right arm with cute stickers. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "right_arm_robotic": {
+          "label": "Robotic",
+          "group": "Right Arm",
+          "prompt": "Waist-up shot of a fictional character, focus on the robotic right arm. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "right_arm_prosthetic": {
+          "label": "Prosthetic",
+          "group": "Right Arm",
+          "prompt": "Waist-up shot of a fictional character, focus on the prosthetic right arm. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "right_arm_mechanical": {
+          "label": "Mechanical",
+          "group": "Right Arm",
+          "prompt": "Waist-up shot of a fictional character, focus on the mechanical right arm. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "right_arm_none": {
+          "label": "None",
+          "group": "Right Arm",
+          "prompt": "Waist-up shot of a fictional character, focus on the no right arm. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "left_leg_normal": {
+          "label": "Normal",
+          "group": "Left Leg",
+          "prompt": "Full-body shot of a fictional character, focus on the normal left leg. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "left_leg_cute": {
+          "label": "Cute Prosthetic",
+          "group": "Left Leg",
+          "prompt": "Full-body shot of a fictional character, focus on the stylish pink prosthetic left leg with cute stickers. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "left_leg_robotic": {
+          "label": "Robotic",
+          "group": "Left Leg",
+          "prompt": "Full-body shot of a fictional character, focus on the robotic left leg. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "left_leg_prosthetic": {
+          "label": "Prosthetic",
+          "group": "Left Leg",
+          "prompt": "Full-body shot of a fictional character, focus on the prosthetic left leg. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "left_leg_mechanical": {
+          "label": "Mechanical",
+          "group": "Left Leg",
+          "prompt": "Full-body shot of a fictional character, focus on the mechanical left leg. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "left_leg_none": {
+          "label": "None",
+          "group": "Left Leg",
+          "prompt": "Full-body shot of a fictional character, focus on the no left leg. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "right_leg_normal": {
+          "label": "Normal",
+          "group": "Right Leg",
+          "prompt": "Full-body shot of a fictional character, focus on the normal right leg. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "right_leg_cute": {
+          "label": "Cute Prosthetic",
+          "group": "Right Leg",
+          "prompt": "Full-body shot of a fictional character, focus on the stylish pink prosthetic right leg with cute stickers. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "right_leg_robotic": {
+          "label": "Robotic",
+          "group": "Right Leg",
+          "prompt": "Full-body shot of a fictional character, focus on the robotic right leg. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "right_leg_prosthetic": {
+          "label": "Prosthetic",
+          "group": "Right Leg",
+          "prompt": "Full-body shot of a fictional character, focus on the prosthetic right leg. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "right_leg_mechanical": {
+          "label": "Mechanical",
+          "group": "Right Leg",
+          "prompt": "Full-body shot of a fictional character, focus on the mechanical right leg. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "right_leg_none": {
+          "label": "None",
+          "group": "Right Leg",
+          "prompt": "Full-body shot of a fictional character, focus on the no right leg. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "hair_bald": {
+          "label": "Bald",
+          "group": "Hair / Head Growth",
+          "prompt": "Head-and-shoulders portrait of a fictional character with bald head. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "hair_short": {
+          "label": "Short Hair",
+          "group": "Hair / Head Growth",
+          "prompt": "Head-and-shoulders portrait of a fictional character with short hair. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "hair_long": {
+          "label": "Long Hair",
+          "group": "Hair / Head Growth",
+          "prompt": "Head-and-shoulders portrait of a fictional character with long flowing hair. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "hair_afro": {
+          "label": "Afro",
+          "group": "Hair / Head Growth",
+          "prompt": "Head-and-shoulders portrait of a fictional character with afro hairstyle. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "hair_punk": {
+          "label": "Punk",
+          "group": "Hair / Head Growth",
+          "prompt": "Head-and-shoulders portrait of a fictional character with punk mohawk hairstyle. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "hair_fur": {
+          "label": "Fur / Mane",
+          "group": "Hair / Head Growth",
+          "prompt": "Head-and-shoulders portrait of a fictional character with fur mane on head. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "hair_tentacles": {
+          "label": "Tentacles",
+          "group": "Hair / Head Growth",
+          "prompt": "Head-and-shoulders portrait of a fictional character with tentacles as hair. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "hair_spines": {
+          "label": "Spines",
+          "group": "Hair / Head Growth",
+          "prompt": "Head-and-shoulders portrait of a fictional character with spines as hair. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "accessory_tattoos": {
+          "label": "Tattoos",
+          "group": "Accessories & Markings",
+          "prompt": "Head-and-shoulders portrait of a fictional character covered in tattoos. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "accessory_piercing": {
+          "label": "Piercings",
+          "group": "Accessories & Markings",
+          "prompt": "Head-and-shoulders portrait of a fictional character multiple piercings. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "accessory_scarification": {
+          "label": "Scarification",
+          "group": "Accessories & Markings",
+          "prompt": "Head-and-shoulders portrait of a fictional character ritual scarification marks. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "accessory_symbols": {
+          "label": "Symbols / Markings",
+          "group": "Accessories & Markings",
+          "prompt": "Head-and-shoulders portrait of a fictional character symbolic tribal markings. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "accessory_cyber": {
+          "label": "Cyber Markings",
+          "group": "Accessories & Markings",
+          "prompt": "Head-and-shoulders portrait of a fictional character cyberpunk circuit markings. Photographic, soft studio key light, dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "style_hyper_realistic": {
+          "label": "Hyper-Realistic",
+          "group": "Rendering Style",
+          "prompt": "Head-and-shoulders portrait of a fictional character in hyper-realistic 8k photograph. Dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "style_anime": {
+          "label": "Anime",
+          "group": "Rendering Style",
+          "prompt": "Head-and-shoulders portrait of a fictional character in anime art style. Dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "style_cartoon": {
+          "label": "Cartoon",
+          "group": "Rendering Style",
+          "prompt": "Head-and-shoulders portrait of a fictional character in cartoon illustration style. Dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        },
+        "style_2d": {
+          "label": "2D Illustration",
+          "group": "Rendering Style",
+          "prompt": "Head-and-shoulders portrait of a fictional character in 2D flat illustration style. Dark neutral backdrop, subject centered, square thumbnail, no text, no logo, no watermark.",
+          "file": null
+        }
+      }
+    },
+    "marketing-formats": {
+      "dir": "marketing/formats",
+      "description": "Marketing Studio video format cards",
+      "image_size": {
+        "width": 480,
+        "height": 640
+      },
+      "aspect_ratio": "3:4",
+      "items": {
+        "ugc": {
+          "label": "UGC",
+          "prompt": "Vertical smartphone selfie-style frame of a friendly young creator holding up an unbranded skincare bottle toward the camera in a bright apartment, natural window light, authentic user-generated content look. No text, no logo, no watermark.",
+          "file": null
+        },
+        "tutorial": {
+          "label": "Tutorial",
+          "prompt": "Overhead tabletop frame of hands demonstrating how to use an unbranded kitchen gadget step by step, clean countertop, soft daylight, how-to video still. No text, no logo, no watermark.",
+          "file": null
+        },
+        "unboxing": {
+          "label": "Unboxing",
+          "prompt": "Close-up of hands opening a plain kraft cardboard box with tissue paper revealing an unbranded product, warm cozy desk setting, shallow depth of field, unboxing video still. No text, no logo, no watermark.",
+          "file": null
+        },
+        "hyper-motion": {
+          "label": "Hyper Motion",
+          "prompt": "Dynamic product hero shot of an unbranded sneaker frozen mid-air with splashes of colored powder, dramatic rim lighting, dark background, high-speed commercial look. No text, no logo, no watermark.",
+          "file": null
+        },
+        "product-review": {
+          "label": "Product Review",
+          "prompt": "Medium shot of a person sitting at a desk talking to camera while holding an unbranded pair of wireless headphones, ring-light lighting, honest product review video still. No text, no logo, no watermark.",
+          "file": null
+        },
+        "tv-spot": {
+          "label": "TV Spot",
+          "prompt": "Polished cinematic commercial frame of a family laughing in a sunlit modern kitchen around an unbranded juice bottle, anamorphic look, warm color grade, broadcast TV advert still. No text, no logo, no watermark.",
+          "file": null
+        }
+      }
+    },
+    "marketing-avatars": {
+      "dir": "marketing/avatars",
+      "description": "Marketing Studio avatar presets (uploaded to fal storage when picked, then sent as a reference image)",
+      "image_size": {
+        "width": 768,
+        "height": 1024
+      },
+      "aspect_ratio": "3:4",
+      "items": {
+        "ava": {
+          "label": "Ava",
+          "prompt": "Photorealistic portrait of a fictional woman in her late twenties with shoulder-length dark curly hair and a warm smile, casual denim jacket, soft daylight, plain light grey studio background, waist-up, looking at camera. No text, no logo, no watermark.",
+          "file": null
+        },
+        "noah": {
+          "label": "Noah",
+          "prompt": "Photorealistic portrait of a fictional man in his early thirties with short brown hair and light stubble, plain navy t-shirt, soft daylight, plain light grey studio background, waist-up, looking at camera. No text, no logo, no watermark.",
+          "file": null
+        },
+        "maya": {
+          "label": "Maya",
+          "prompt": "Photorealistic portrait of a fictional South Asian woman in her mid twenties with long straight black hair, cream knit sweater, soft daylight, plain beige studio background, waist-up, friendly expression, looking at camera. No text, no logo, no watermark.",
+          "file": null
+        },
+        "leo": {
+          "label": "Leo",
+          "prompt": "Photorealistic portrait of a fictional Black man in his late twenties with a short fade haircut, olive overshirt, soft daylight, plain warm grey studio background, waist-up, confident smile, looking at camera. No text, no logo, no watermark.",
+          "file": null
+        },
+        "hana": {
+          "label": "Hana",
+          "prompt": "Photorealistic portrait of a fictional East Asian woman in her early thirties with a sleek bob haircut, white blouse, soft daylight, plain pale blue studio background, waist-up, looking at camera. No text, no logo, no watermark.",
+          "file": null
+        },
+        "sam": {
+          "label": "Sam",
+          "prompt": "Photorealistic portrait of a fictional Latino man in his forties with salt-and-pepper hair, grey henley shirt, soft daylight, plain light grey studio background, waist-up, approachable expression, looking at camera. No text, no logo, no watermark.",
+          "file": null
+        },
+        "zoe": {
+          "label": "Zoe",
+          "prompt": "Photorealistic portrait of a fictional red-haired woman in her early twenties with freckles, mustard yellow hoodie, soft daylight, plain off-white studio background, waist-up, cheerful, looking at camera. No text, no logo, no watermark.",
+          "file": null
+        },
+        "omar": {
+          "label": "Omar",
+          "prompt": "Photorealistic portrait of a fictional Middle Eastern man in his mid thirties with a neat short beard, charcoal crewneck sweater, soft daylight, plain light grey studio background, waist-up, looking at camera. No text, no logo, no watermark.",
+          "file": null
+        }
+      }
+    },
+    "hero": {
+      "dir": "hero",
+      "description": "Floating cards above \"START CREATING WITH\" on the studio landing views",
+      "image_size": {
+        "width": 384,
+        "height": 448
+      },
+      "aspect_ratio": "3:4",
+      "items": {
+        "hero-1": {
+          "label": "Portrait",
+          "prompt": "Cinematic portrait of a fictional woman lit by teal and magenta neon at night, rain droplets, shallow depth of field, moody film still. No text, no logo, no watermark.",
+          "file": null
+        },
+        "hero-2": {
+          "label": "Landscape",
+          "prompt": "Surreal dreamlike landscape of floating islands above a glowing turquoise sea at golden hour, painterly concept art. No text, no logo, no watermark.",
+          "file": null
+        },
+        "hero-3": {
+          "label": "Character",
+          "prompt": "Stylized 3D render of a cute small robot character with big glowing eyes, soft pastel lighting, clean studio background, centered. No text, no logo, no watermark.",
+          "file": null
+        },
+        "hero-4": {
+          "label": "Product",
+          "prompt": "Elegant studio product shot of an unbranded glass perfume bottle on a wet black stone with dramatic amber rim light. No text, no logo, no watermark.",
+          "file": null
+        }
+      }
+    }
+  }
+}

@@ -6,6 +6,9 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* Dark native controls and scrollbars to match the UI */
+html { color-scheme: dark; }
+
 body {
   background: #050505;
   color: white;

@@ -1,13 +1,16 @@
 import { NextResponse } from 'next/server';
 import { createFalClient, ApiError } from '@fal-ai/client';
-import { getGatewayModel, toFalInput, extractOutputs, encodeRequestId, decodeRequestId } from '@/lib/falGateway';
+import { getGatewayModel, toFalInput, extractOutputs, encodeRequestId, decodeRequestId, initiateFalUpload } from '@/lib/falGateway';
+import { parseUploadRequest } from '@/lib/upload';
 
 // Our generation gateway. The studio client (packages/studio/src/muapi.js)
 // calls /api/api/v1/* with MuAPI-shaped requests; we run them on fal with the
 // server's FAL_KEY so no key ever reaches the browser.
 //   POST {endpoint}                 submit a job       -> { request_id }
 //   GET  predictions/{id}/result    poll a job         -> { status, outputs? }
-//   POST upload_file                multipart upload   -> { url }
+//   POST upload_url                 signed upload URL  -> { upload_url, file_url }
+//        { content_type, file_name, multipart? }; the browser then PUTs the
+//        file straight to fal's CDN (protocol in lib/upload.js).
 
 function getFal() {
     const key = process.env.FAL_KEY;
@@ -77,12 +80,10 @@ export async function POST(request, { params }) {
             return await pollResult(fal, path[1]);
         }
 
-        if (path.length === 1 && path[0] === 'upload_file') {
-            const form = await request.formData();
-            const file = form.get('file');
-            if (!(file instanceof Blob)) return NextResponse.json({ error: 'Missing file' }, { status: 400 });
-            const url = await fal.storage.upload(file);
-            return NextResponse.json({ url });
+        if (path.length === 1 && path[0] === 'upload_url') {
+            const parsed = parseUploadRequest(await request.json().catch(() => null));
+            if (parsed.error) return NextResponse.json({ error: parsed.error }, { status: 400 });
+            return NextResponse.json(await initiateFalUpload(process.env.FAL_KEY, parsed));
         }
 
         const model = path.length === 1 ? getGatewayModel(path[0]) : null;

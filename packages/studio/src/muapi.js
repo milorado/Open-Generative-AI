@@ -10,35 +10,51 @@ const BASE_URL = (typeof window !== 'undefined' && window.location?.protocol?.st
     : 'https://api.muapi.ai';
 const PROXY_WF_BASE = '/api/workflow';
 
+// A 401 from our own API means the studio password session (middleware.js) is
+// missing or expired: send the browser to the login page, which returns here.
+// 403 is a real refusal and is left to the caller's error handling.
 function notifyAuthRequired(status, detail) {
-    if (typeof window === 'undefined') return;
-    if (status !== 401 && status !== 403) return;
-    window.dispatchEvent(new CustomEvent('muapi:auth-required', { detail: { status, message: detail } }));
+    if (typeof window === 'undefined' || BASE_URL !== '/api') return;
+    if (status !== 401) return;
+    const { pathname, search } = window.location;
+    if (pathname === '/login') return;
+    window.location.assign(`/login?next=${encodeURIComponent(pathname + search)}`);
 }
 
 async function pollForResult(requestId, key, maxAttempts = 900, interval = 2000) {
     const pollUrl = `${BASE_URL}/api/v1/predictions/${requestId}/result`;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         await new Promise(resolve => setTimeout(resolve, interval));
+        let response;
         try {
-            const response = await fetch(pollUrl, {
+            response = await fetch(pollUrl, {
                 headers: { 'Content-Type': 'application/json' }
             });
-            if (!response.ok) {
-                const errText = await response.text();
-                if (response.status >= 500) continue;
-                notifyAuthRequired(response.status, errText);
-                throw new Error(`Poll Failed: ${response.status} - ${errText.slice(0, 100)}`);
-            }
-            const data = await response.json();
-            const status = data.status?.toLowerCase();
-            if (status === 'completed' || status === 'succeeded' || status === 'success') return data;
-            if (status === 'failed' || status === 'error') throw new Error(`Generation failed: ${data.error || 'Unknown error'}`);
         } catch (error) {
+            // Network blip: keep polling.
             if (attempt === maxAttempts) throw error;
+            continue;
         }
+        if (!response.ok) {
+            const errText = await response.text();
+            if (response.status >= 500) continue;
+            notifyAuthRequired(response.status, errText);
+            throw new Error(`Poll Failed: ${response.status} - ${errText.slice(0, 100)}`);
+        }
+        const data = await response.json();
+        const status = data.status?.toLowerCase();
+        if (status === 'completed' || status === 'succeeded' || status === 'success') return data;
+        if (status === 'failed' || status === 'error') throw new Error(`Generation failed: ${data.error || 'Unknown error'}`);
     }
     throw new Error('Generation timed out after polling.');
+}
+
+const withOutputUrl = (result) => ({ ...result, url: result.outputs?.[0] || result.url || result.output?.url });
+
+// Picks up a request submitted earlier (e.g. before a page reload) and waits
+// for its result, without submitting anything new.
+export async function resumeRequest(requestId, maxAttempts = 900) {
+    return withOutputUrl(await pollForResult(requestId, null, maxAttempts));
 }
 
 async function submitAndPoll(endpoint, payload, key, onRequestId, maxAttempts = 60) {
@@ -57,9 +73,7 @@ async function submitAndPoll(endpoint, payload, key, onRequestId, maxAttempts = 
     const requestId = submitData.request_id || submitData.id;
     if (!requestId) return submitData;
     if (onRequestId) onRequestId(requestId);
-    const result = await pollForResult(requestId, key, maxAttempts);
-    const outputUrl = result.outputs?.[0] || result.url || result.output?.url;
-    return { ...result, url: outputUrl };
+    return withOutputUrl(await pollForResult(requestId, key, maxAttempts));
 }
 
 export async function generateImage(apiKey, params) {
@@ -230,53 +244,115 @@ export async function generateAudio(apiKey, params) {
     return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900);
 }
 
-export function uploadFile(apiKey, file, onProgress) {
+// Uploads go straight from the browser to fal's CDN: our gateway only hands out
+// a signed URL (POST upload_url), so file size isn't bound by our host's
+// request-body limit. Mirrors @fal-ai/client's storage.upload(): one PUT up to
+// 90 MB, above that a multipart upload in 10 MB parts (see lib/upload.js).
+const MULTIPART_THRESHOLD = 90 * 1024 * 1024;
+const PART_SIZE = 10 * 1024 * 1024;
+const PART_TRIES = 3;
+
+// PUT/POST with XHR so upload progress can be reported; resolves with the XHR.
+function sendWithProgress(method, url, body, headers, onLoaded) {
     return new Promise((resolve, reject) => {
-        const url = `${BASE_URL}/api/v1/upload_file`;
-        const formData = new FormData();
-        formData.append('file', file);
-
         const xhr = new XMLHttpRequest();
-        xhr.open('POST', url);
-
-        if (onProgress) {
+        xhr.open(method, url);
+        for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+        if (onLoaded) {
             xhr.upload.onprogress = (event) => {
-                if (event.lengthComputable) {
-                    const percentComplete = Math.round((event.loaded / event.total) * 100);
-                    onProgress(percentComplete);
-                }
+                if (event.lengthComputable) onLoaded(event.loaded);
             };
         }
-
         xhr.onload = () => {
-            if (xhr.status >= 200 && xhr.status < 300) {
-                try {
-                    const data = JSON.parse(xhr.responseText);
-                    const fileUrl = data.url || data.file_url || data.data?.url;
-                    if (!fileUrl) {
-                        reject(new Error('No URL returned from file upload'));
-                    } else {
-                        resolve(fileUrl);
-                    }
-                } catch (e) {
-                    reject(new Error('Failed to parse upload response'));
-                }
-            } else {
-                let detail = xhr.statusText;
-                try {
-                    const errObj = JSON.parse(xhr.responseText);
-                    detail = errObj.detail || detail;
-                } catch (e) {
-                    // fallback to statusText
-                }
-                notifyAuthRequired(xhr.status, detail);
-                reject(new Error(`File upload failed: ${xhr.status} - ${detail}`));
-            }
+            if (xhr.status >= 200 && xhr.status < 300) resolve(xhr);
+            else reject(new Error(`File upload failed: ${xhr.status} - ${xhr.responseText.slice(0, 100) || xhr.statusText}`));
         };
-
         xhr.onerror = () => reject(new Error('Network error during file upload'));
-        xhr.send(formData);
+        xhr.send(body);
     });
+}
+
+async function requestUploadUrl(file, contentType, multipart) {
+    let response;
+    try {
+        response = await fetch(`${BASE_URL}/api/v1/upload_url`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ content_type: contentType, file_name: file.name || '', multipart }),
+        });
+    } catch {
+        throw new Error('Network error during file upload');
+    }
+    if (!response.ok) {
+        let detail = response.statusText;
+        try {
+            const errObj = await response.json();
+            detail = errObj.error || errObj.detail || detail;
+        } catch (e) {
+            // fallback to statusText
+        }
+        notifyAuthRequired(response.status, detail);
+        throw new Error(`File upload failed: ${response.status} - ${detail}`);
+    }
+    const data = await response.json();
+    if (!data.upload_url || !data.file_url) throw new Error('No URL returned from file upload');
+    return data;
+}
+
+export async function uploadFile(apiKey, file, onProgress) {
+    const contentType = file.type || '';
+    const multipart = file.size > MULTIPART_THRESHOLD;
+    const { upload_url: uploadUrl, file_url: fileUrl } = await requestUploadUrl(file, contentType, multipart);
+    const report = onProgress && file.size > 0
+        ? (loaded) => onProgress(Math.min(100, Math.round((loaded / file.size) * 100)))
+        : null;
+
+    if (!multipart) {
+        await sendWithProgress('PUT', uploadUrl, file, { 'Content-Type': contentType }, report);
+        return fileUrl;
+    }
+
+    // Parts go to {upload_url path}/{n} and the commit to {path}/complete, each
+    // keeping upload_url's signed query string.
+    const signed = new URL(uploadUrl);
+    const base = `${signed.origin}${signed.pathname}`;
+    const parts = [];
+    for (let start = 0, partNumber = 1; start < file.size; start += PART_SIZE, partNumber++) {
+        const chunk = file.slice(start, Math.min(start + PART_SIZE, file.size));
+        const onLoaded = report ? (loaded) => report(start + loaded) : null;
+        let xhr;
+        for (let attempt = 1; !xhr; attempt++) {
+            try {
+                xhr = await sendWithProgress('PUT', `${base}/${partNumber}${signed.search}`, chunk, {}, onLoaded);
+            } catch (error) {
+                if (attempt >= PART_TRIES) throw error;
+            }
+        }
+        let part;
+        try {
+            part = JSON.parse(xhr.responseText);
+        } catch (e) {
+            throw new Error('Failed to parse upload response');
+        }
+        if (!part?.etag) throw new Error(`File upload failed: no etag for part ${partNumber}`);
+        parts.push({ partNumber: part.partNumber ?? partNumber, etag: part.etag });
+    }
+
+    let complete;
+    try {
+        complete = await fetch(`${base}/complete${signed.search}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ parts }),
+        });
+    } catch {
+        throw new Error('Network error during file upload');
+    }
+    if (!complete.ok) {
+        const detail = (await complete.text().catch(() => '')).slice(0, 100) || complete.statusText;
+        throw new Error(`File upload failed: ${complete.status} - ${detail}`);
+    }
+    return fileUrl;
 }
 
 export async function getUserBalance(apiKey) {

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { ImageStudio, VideoStudio, LipSyncStudio, RecastStudio, CinemaStudio, AudioStudio, MarketingStudio, AiInfluencerStudio } from 'studio';
+import { ImageStudio, VideoStudio, LipSyncStudio, RecastStudio, CinemaStudio, AudioStudio, MarketingStudio, AiInfluencerStudio, PresetsStudio, BatchStudio } from 'studio';
 
 // Clipping, Vibe Motion, Workflows, Agents, Design Agent and Explore Apps ran on
 // MuAPI's own servers and are not wired to our gateway yet, so they are not mounted.
@@ -105,6 +105,32 @@ const TABS = [
         <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>
       </svg>
     )
+  },
+  {
+    id: 'presets',
+    label: 'Presets',
+    icon: (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="3" width="7" height="7" rx="1"/>
+        <rect x="14" y="3" width="7" height="7" rx="1"/>
+        <rect x="3" y="14" width="7" height="7" rx="1"/>
+        <rect x="14" y="14" width="7" height="7" rx="1"/>
+      </svg>
+    )
+  },
+  {
+    id: 'batch',
+    label: 'Batch',
+    icon: (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <line x1="8" y1="6" x2="21" y2="6"/>
+        <line x1="8" y1="12" x2="21" y2="12"/>
+        <line x1="8" y1="18" x2="21" y2="18"/>
+        <polyline points="3 6 4 7 6 5"/>
+        <polyline points="3 12 4 13 6 11"/>
+        <polyline points="3 18 4 19 6 17"/>
+      </svg>
+    )
   }
 ];
 
@@ -142,6 +168,17 @@ const NAVIGATION_CATEGORIES = [
         <path d="M9 18V5l12-2v13"/>
         <circle cx="6" cy="18" r="3"/>
         <circle cx="18" cy="16" r="3"/>
+      </svg>
+    )
+  },
+  {
+    id: 'recipes',
+    label: 'Recipes',
+    tabIds: ['presets', 'batch'],
+    icon: (
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
       </svg>
     )
   }
@@ -467,6 +504,14 @@ export default function StandaloneShell() {
 
           {/* Right: Actions */}
           <div className="flex-shrink-0 flex items-center gap-3">
+            <form action="/api/logout" method="POST">
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-md border border-white/10 bg-white/5 text-[13px] font-bold text-white/70 hover:text-white hover:bg-white/10 transition-colors"
+              >
+                Sign out
+              </button>
+            </form>
           </div>
         </header>
       )}
@@ -620,6 +665,12 @@ export default function StandaloneShell() {
         </div>
         <div className={activeTab === 'ai-influencer' ? "h-full w-full" : "hidden"}>
           <AiInfluencerStudio apiKey={apiKey} />
+        </div>
+        <div className={activeTab === 'presets' ? "h-full w-full" : "hidden"}>
+          <PresetsStudio apiKey={apiKey} droppedFiles={droppedFiles} onFilesHandled={handleFilesHandled} onGenerationComplete={makeSuccessCallback('presets')} onGenerationError={makeErrorCallback('presets')} />
+        </div>
+        <div className={activeTab === 'batch' ? "h-full w-full" : "hidden"}>
+          <BatchStudio apiKey={apiKey} droppedFiles={droppedFiles} onFilesHandled={handleFilesHandled} onGenerationComplete={makeSuccessCallback('batch')} onGenerationError={makeErrorCallback('batch')} />
         </div>
       </div>
     </div>

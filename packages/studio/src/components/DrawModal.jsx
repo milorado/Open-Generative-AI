@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { uploadFile, generateI2I } from "../muapi.js";
+import LocalThumb from "./LocalThumb.jsx";
 
 export default function DrawModal({
   isOpen,
@@ -1044,10 +1045,12 @@ export default function DrawModal({
             /* Setup Card */
             <div className="border-2 border-dashed border-white/10 rounded-2xl p-8 max-w-md w-full text-center flex flex-col items-center gap-6 bg-[#070708]/50">
               <div className="w-56 h-36 rounded-xl border border-white/5 overflow-hidden shadow-lg select-none relative bg-black/40">
-                <img
-                  src="https://d3adwkbyhxyrtq.cloudfront.net/webassets/videomodels/neta-lumina.avif"
+                <LocalThumb
+                  set="hero"
+                  id="hero-2"
                   alt="Draw visual representation"
-                  className="w-full h-full object-cover opacity-60"
+                  showLabel={false}
+                  className="opacity-60"
                 />
                 <div className="absolute bottom-2 left-2 right-2 bg-black/80 backdrop-blur-md rounded-md p-1 px-2 border border-white/5 flex items-center gap-1">
                   <div className="w-2.5 h-2.5 rounded-full bg-[#b5f500] animate-pulse"></div>
