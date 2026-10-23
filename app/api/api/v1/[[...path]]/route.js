@@ -16,7 +16,8 @@ import {
     pollHiggsfield,
 } from '@/lib/higgsfield/gateway';
 import { higgsfieldT2iModels, higgsfieldI2iModels, higgsfieldCharacterModels } from 'studio/src/higgsfieldModels.js';
-import { createArkClient, isBytePlusConfigured, bytePlusModelId, BytePlusError } from '@/lib/byteplus/client';
+import { createArkClient, isBytePlusConfigured, bytePlusModelId, BytePlusError, isFaceBlock } from '@/lib/byteplus/client';
+import { getBytePlusImageModel, toArkImageRequest, estimateBytePlusImage, imageUrlFrom, isBytePlusImageRequestId, encodeImageRequestId, decodeImageRequestId } from '@/lib/byteplus/seedream';
 import {
     BYTEPLUS_ENDPOINTS,
     BYTEPLUS_MEDIA_HOSTS,
@@ -27,6 +28,7 @@ import {
     decodeRequestId as decodeBytePlusRequestId,
     createSlots,
     concurrencyLimit,
+    requiresBytePlus,
 } from '@/lib/byteplus/seedance';
 import { estimateBytePlusSeedance } from 'studio/src/pricing.js';
 import { getLibrary } from '@/lib/library';
@@ -190,7 +192,11 @@ const bytePlusBackend = {
     unavailable: () => NextResponse.json({ error: 'BYTEPLUS_API_KEY is not configured on the server' }, { status: 503 }),
     estimate: (endpoint, payload) => estimateBytePlusSeedance(endpoint, payload),
     busy: () => !bytePlusSlots.available(),
-    fallbackOnError: true,
+    // Requests using BytePlus-only inputs (asset://…, BytePlus originals) stay here.
+    pins: (payload) => requiresBytePlus(payload),
+    // A face block would very likely repeat on fal (same model and moderation),
+    // and the fix is a trusted face on BytePlus — so answer with that instead.
+    fallbackOnError: (error) => !(error instanceof BytePlusError && isFaceBlock(error.code)),
     async submit(endpoint, payload) {
         const task = toArkTask(endpoint, payload, { model: bytePlusModelId() });
         const taskId = await createArkClient().createTask(task);
@@ -263,7 +269,36 @@ if (isBytePlusConfigured()) {
     }
 }
 
-const BACKENDS = [higgsfieldBackend, bytePlusBackend, falBackend];
+// Seedream 5.0 text-to-image on BytePlus: the trusted-face source for Seedance
+// on BytePlus (packages/studio/src/bytePlusModels.js). Synchronous; the request
+// id carries the image URL, so the poll returns it at once.
+const bytePlusImageBackend = {
+    name: 'byteplus',
+    mediaHosts: BYTEPLUS_MEDIA_HOSTS,
+    model(endpoint) {
+        const model = getBytePlusImageModel(endpoint);
+        return model ? { name: model.name, kind: 'image' } : null;
+    },
+    ownsRequestId: isBytePlusImageRequestId,
+    endpointOf: (id) => decodeImageRequestId(id)?.endpoint ?? null,
+    configured: () => isBytePlusConfigured(),
+    unavailable: () => NextResponse.json({ error: 'BYTEPLUS_API_KEY is not configured on the server' }, { status: 503 }),
+    estimate: (endpoint) => estimateBytePlusImage(endpoint),
+    async submit(endpoint, payload) {
+        const response = await createArkClient().generateImage(toArkImageRequest(endpoint, payload));
+        return { request_id: encodeImageRequestId(endpoint, imageUrlFrom(response)) };
+    },
+    async poll(id) {
+        const decoded = decodeImageRequestId(id);
+        return decoded ? { status: 'completed', outputs: [decoded.url] } : null;
+    },
+    errorResponse(error) {
+        const status = error?.httpStatus || 500;
+        return NextResponse.json({ error: error?.message || 'BytePlus request failed' }, { status });
+    },
+};
+
+const BACKENDS = [higgsfieldBackend, bytePlusImageBackend, bytePlusBackend, falBackend];
 for (const backend of BACKENDS) registerMediaHosts(backend.name, backend.mediaHosts);
 
 // Every backend that can run an endpoint, in preference order (the last is the fallback).
@@ -308,7 +343,13 @@ async function submit(endpoint, request) {
     // Preferred backends that are at their concurrency limit are skipped; one that
     // refuses the submit hands the request to the next (each attempt is priced
     // and cap-checked on its own, and a refused attempt is recorded as failed, $0).
+    // BytePlus-only inputs can't run anywhere else; say so instead of sending them to fal.
+    if (BYTEPLUS_ENDPOINTS.has(endpoint) && requiresBytePlus(payload) && !isBytePlusConfigured()) {
+        return NextResponse.json({ error: 'This request uses BytePlus-only inputs (asset://… or BytePlus originals); set BYTEPLUS_API_KEY to run it' }, { status: 503 });
+    }
     const response = await submitWithFallback(candidates, (backend) => submitTo(backend, endpoint, payload), {
+        payload,
+        busyResponse: (backend) => NextResponse.json({ error: `${backend.name} is already running its maximum number of jobs; this request uses inputs only ${backend.name} can read, so it can't move to another backend. Try again in a minute.` }, { status: 429 }),
         onFallback: (backend, next, error) => console.warn(`[gateway] ${backend.name} refused ${endpoint} (${error?.message}); falling back to ${next.name}`),
     });
     return response || NextResponse.json({ error: 'No backend accepted the request' }, { status: 503 });

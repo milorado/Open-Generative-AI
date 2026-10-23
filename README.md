@@ -129,6 +129,15 @@ task until it finishes and the library copies the video. Its terms forbid
 offering the API to outside users inside a creation tool, and real human faces
 need BytePlus's verified-portrait process. Code: `lib/byteplus/`.
 
+**Faces:** Seedance 2.5 refuses faces it takes for real people, AI characters
+included. On BytePlus, faces made by Seedream 5 text-to-image or Seedance (incl.
+the last frame each job now returns) on the same account are trusted for 30
+days; preset digital characters and the private portrait library work via
+`asset://` ids. Set `NEXT_PUBLIC_BYTEPLUS_MODELS=1` to show *Seedream 5 ·
+trusted face (BytePlus)* in Image Studio. Requests with BytePlus-only inputs stay
+on BytePlus, and face blocks aren't retried on fal. Full rules and workflow:
+**[docs/seedance-faces.md](docs/seedance-faces.md)**.
+
 ### Higgsfield backend (optional)
 
 With `HIGGSFIELD_API_KEY` + `HIGGSFIELD_SECRET` set, the gateway also runs

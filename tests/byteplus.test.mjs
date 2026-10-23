@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createArkClient, classifyArkError, isBytePlusConfigured, bytePlusModelId, SEEDANCE_25_MODEL, BytePlusError } from '../lib/byteplus/client.js';
+import { createArkClient, classifyArkError, isBytePlusConfigured, bytePlusModelId, SEEDANCE_25_MODEL, BytePlusError, isFaceBlock, FACE_BLOCK_HELP } from '../lib/byteplus/client.js';
+import { toArkImageRequest, estimateBytePlusImage, encodeImageRequestId, decodeImageRequestId, imageUrlFrom } from '../lib/byteplus/seedream.js';
+import { bytePlusT2iModels } from '../packages/studio/src/bytePlusModels.js';
 import {
     BYTEPLUS_ENDPOINTS,
     toArkTask,
@@ -11,6 +13,8 @@ import {
     isBytePlusRequestId,
     createSlots,
     concurrencyLimit,
+    requiresBytePlus,
+    isBytePlusOnlyUrl,
 } from '../lib/byteplus/seedance.js';
 import { submitWithFallback } from '../lib/backendFallback.js';
 import { encodeRequestId as encodeFalRequestId } from '../lib/falGateway.js';
@@ -32,6 +36,7 @@ test('text-to-video maps to a text item and Ark parameters', () => {
         duration: 10,
         generate_audio: true,
         watermark: false,
+        return_last_frame: true,
         resolution: '1080p',
     });
 });
@@ -181,4 +186,83 @@ test('fallback: busy or refusing preferred backends hand the request on', async 
     // The last candidate is always tried even when busy.
     res = await submitWithFallback([backend('fal', { busy: () => true })], attempt({ fal: { ok: true, response: 'fal-ok' } }));
     assert.equal(res, 'fal-ok');
+});
+
+test('finished Seedance tasks also return their last frame (a trusted face source)', () => {
+    assert.deepEqual(
+        toGatewayStatus({ status: 'succeeded', content: { video_url: 'https://a.volces.com/v.mp4', last_frame_url: 'https://a.volces.com/f.png' } }),
+        { status: 'completed', outputs: ['https://a.volces.com/v.mp4', 'https://a.volces.com/f.png'] },
+    );
+});
+
+test('asset:// and BytePlus originals pin a request to BytePlus', () => {
+    assert.ok(isBytePlusOnlyUrl('asset://asset-123'));
+    assert.ok(isBytePlusOnlyUrl('https://ark-content-generation-ap-southeast-1.tos-ap-southeast-1.volces.com/x.png'));
+    assert.ok(!isBytePlusOnlyUrl('https://v3.fal.media/files/x.png'));
+    assert.ok(!isBytePlusOnlyUrl('http://evil.volces.com/x.png'));
+    assert.ok(!isBytePlusOnlyUrl('https://volces.com.evil.io/x.png'));
+    assert.ok(requiresBytePlus({ prompt: 'x', images_list: ['https://v3.fal.media/a.png', 'asset://asset-1'] }));
+    assert.ok(requiresBytePlus({ image_url: 'https://x.tos-ap-southeast-1.volces.com/f.png' }));
+    assert.ok(!requiresBytePlus({ prompt: 'x', image_url: 'https://v3.fal.media/a.png' }));
+    // asset:// passes through the fal-shaped mapping untouched.
+    const task = toArkTask('seedance-2.5-reference', { prompt: 'x', images_list: ['asset://asset-1'] }, MODEL);
+    assert.equal(task.content[1].image_url.url, 'asset://asset-1');
+});
+
+test('face blocks get a clear explanation and no fal fallback', async () => {
+    assert.ok(isFaceBlock('InputImageSensitiveContentDetected.PrivacyInformation'));
+    assert.ok(isFaceBlock('InputVideoSensitiveContentDetected.PrivacyInformation'));
+    assert.ok(!isFaceBlock('InputImageSensitiveContentDetected'));
+    const error = classifyArkError(400, { error: { code: 'InputImageSensitiveContentDetected.PrivacyInformation', message: 'The input image may contain real person.' } });
+    assert.equal(error.httpStatus, 400);
+    assert.ok(error.message.startsWith(FACE_BLOCK_HELP));
+    assert.match(error.message, /may contain real person/);
+
+    const tried = [];
+    const backends = [
+        { name: 'byteplus', configured: () => true, fallbackOnError: (e) => !isFaceBlock(e?.code) },
+        { name: 'fal', configured: () => true },
+    ];
+    const res = await submitWithFallback(backends, async (b) => { tried.push(b.name); return b.name === 'byteplus' ? { ok: false, response: 'face-help', error } : { ok: true, response: 'fal' }; });
+    assert.equal(res, 'face-help');
+    assert.deepEqual(tried, ['byteplus']);
+});
+
+test('pinned requests never move to another backend', async () => {
+    const pinned = { name: 'byteplus', configured: () => true, fallbackOnError: true, pins: () => true };
+    const fal = { name: 'fal', configured: () => true };
+    let res = await submitWithFallback([{ ...pinned, busy: () => true }, fal], async () => ({ ok: true, response: 'ran' }), { payload: {}, busyResponse: () => 'busy-429' });
+    assert.equal(res, 'busy-429');
+    const tried = [];
+    res = await submitWithFallback([pinned, fal], async (b) => { tried.push(b.name); return { ok: false, response: 'bp-error', error: new Error('x') }; }, { payload: {} });
+    assert.equal(res, 'bp-error');
+    assert.deepEqual(tried, ['byteplus']);
+});
+
+test('Seedream trusted-face requests are text-only with the 1.5K size for the ratio', () => {
+    assert.deepEqual(bytePlusT2iModels.map((m) => m.endpoint), ['bp-seedream-5-pro', 'bp-seedream-5-flash']);
+    const req = toArkImageRequest('bp-seedream-5-pro', { prompt: 'portrait of an invented paramedic', aspect_ratio: '9:16', images_list: ['https://x/ref.png'] });
+    assert.deepEqual(req, {
+        model: 'dola-seedream-5-0-pro-260628',
+        prompt: 'portrait of an invented paramedic',
+        size: '1152x2048',
+        sequential_image_generation: 'disabled',
+        response_format: 'url',
+        watermark: false,
+    });
+    assert.equal(toArkImageRequest('bp-seedream-5-flash', { prompt: 'x', aspect_ratio: '5:7' }).size, '1152x2048');
+    assert.throws(() => toArkImageRequest('bp-seedream-5-pro', { prompt: ' ' }), /prompt is required/);
+    assert.equal(estimateBytePlusImage('bp-seedream-5-pro').usd, 0.045);
+    assert.equal(estimateBytePlusImage('bp-seedream-5-flash').usd, 0.018);
+});
+
+test('Seedream image ids carry the image URL and only accept BytePlus storage', () => {
+    const url = 'https://ark-content-generation-ap-southeast-1.tos-ap-southeast-1.volces.com/img.jpeg';
+    const id = encodeImageRequestId('bp-seedream-5-pro', url);
+    assert.deepEqual(decodeImageRequestId(id), { endpoint: 'bp-seedream-5-pro', url });
+    assert.equal(decodeImageRequestId(encodeImageRequestId('bp-seedream-5-pro', 'https://evil.example/x.png')), null);
+    assert.equal(decodeImageRequestId(encodeImageRequestId('seedance-2.5', url)), null);
+    assert.equal(decodeRequestId(id), null); // not a Seedance task id
+    assert.equal(imageUrlFrom({ data: [{ url, size: '1152x2048' }] }), url);
+    assert.throws(() => imageUrlFrom({ data: [{ error: { message: 'blocked' } }] }), /blocked/);
 });

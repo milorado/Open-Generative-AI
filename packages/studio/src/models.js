@@ -5,6 +5,7 @@ import {
   higgsfieldV2vModels,
   higgsfieldRecastModels,
 } from './higgsfieldModels.js';
+import { bytePlusT2iModels } from './bytePlusModels.js';
 
 // Curated model catalog, served through our fal gateway (app/api/api/v1).
 //
@@ -709,6 +710,12 @@ if (process.env.NEXT_PUBLIC_HIGGSFIELD_MODELS === '1') {
   t2vModels.push(...higgsfieldT2vModels);
   v2vModels.push(...higgsfieldV2vModels.filter((m) => m.id !== 'hf-genjutsu-restyle'));
   recastModels.push(...higgsfieldRecastModels);
+}
+
+// Trusted-face image models on the BytePlus backend (see bytePlusModels.js), in
+// the Image Studio picker only when NEXT_PUBLIC_BYTEPLUS_MODELS=1.
+if (process.env.NEXT_PUBLIC_BYTEPLUS_MODELS === '1') {
+  t2iModels.push(...bytePlusT2iModels);
 }
 
 export const getModelById = (id) => t2iModels.find(m => m.id === id);
