@@ -16,7 +16,7 @@ import {
     pollHiggsfield,
 } from '@/lib/higgsfield/gateway';
 import { higgsfieldT2iModels, higgsfieldI2iModels, higgsfieldCharacterModels } from 'studio/src/higgsfieldModels.js';
-import { createArkClient, isBytePlusConfigured, bytePlusModelId, BytePlusError, isFaceBlock } from '@/lib/byteplus/client';
+import { createArkClient, isBytePlusConfigured, bytePlusModelId, safetyIdentifier, BytePlusError, isFaceBlock } from '@/lib/byteplus/client';
 import { getBytePlusImageModel, toArkImageRequest, estimateBytePlusImage, imageUrlFrom, isBytePlusImageRequestId, encodeImageRequestId, decodeImageRequestId } from '@/lib/byteplus/seedream';
 import {
     BYTEPLUS_ENDPOINTS,
@@ -28,9 +28,23 @@ import {
     decodeRequestId as decodeBytePlusRequestId,
     createSlots,
     concurrencyLimit,
+    queuesWhenBusy,
     requiresBytePlus,
+    hasVideoInput,
+    TASK_EXPIRES_AFTER_S,
 } from '@/lib/byteplus/seedance';
 import { estimateBytePlusSeedance } from 'studio/src/pricing.js';
+import { createReplicateClient, isReplicateConfigured, ReplicateError } from '@/lib/replicate/client';
+import {
+    REPLICATE_ENDPOINTS,
+    REPLICATE_MEDIA_HOSTS,
+    toReplicateRequest,
+    toGatewayStatus as toReplicateStatus,
+    isReplicateRequestId,
+    encodeRequestId as encodeReplicateRequestId,
+    decodeRequestId as decodeReplicateRequestId,
+} from '@/lib/replicate/models';
+import { estimateReplicateRequest } from '@/lib/spend/estimate';
 import { getLibrary } from '@/lib/library';
 import { submitWithFallback } from '@/lib/backendFallback';
 
@@ -64,6 +78,9 @@ import { submitWithFallback } from '@/lib/backendFallback';
 //   submit(endpoint, payload)    -> { request_id }
 //   poll(id)                     -> { status: 'processing'|'completed'|'failed', outputs?, error? } or null (unknown id)
 //   errorResponse(error)         -> NextResponse for a thrown backend error
+// Optional:
+//   accepts(endpoint, payload)   false = can't run this exact request; skip to the next backend
+//   busy() / pins(payload) / fallbackOnError(error)   see lib/backendFallback.js
 //
 // To add Higgsfield: build a backend object from lib/higgsfield (endpoints
 // prefixed `hf-`, ids prefixed `hf_`) and put it before `fal` in BACKENDS.
@@ -168,15 +185,16 @@ const higgsfieldBackend = {
 
 // BytePlus ModelArk (optional: BYTEPLUS_API_KEY) runs the Seedance 2.5 endpoints
 // (text, image and reference to video) at roughly half fal's price. It only
-// claims them while configured; otherwise, when BYTEPLUS_MAX_CONCURRENCY tasks
-// (default 3) are already running, or when BytePlus refuses a submit, the same
-// request goes to fal. Ark deletes outputs after 24 h, so every task is also
-// watched server-side until it finishes, which records it and copies the video
-// to the library even if no browser is polling any more.
+// claims them while configured; otherwise, or when BytePlus refuses a submit
+// (busy, account problem), the same request goes to fal. When
+// BYTEPLUS_MAX_CONCURRENCY tasks (default 3) are already running, new ones
+// join Ark's own queue, or go to fal with BYTEPLUS_WHEN_BUSY=fal. Every task
+// expires on Ark after TASK_EXPIRES_AFTER_S and is watched server-side a little
+// longer, which records it (with Ark's billed tokens) and copies the video to
+// the library even if no browser is polling any more (Ark deletes it after 24 h).
 const bytePlusSlots = createSlots({ limit: concurrencyLimit() });
-const bytePlusWatched = new Set();
 const BYTEPLUS_WATCH_INTERVAL_MS = 20_000;
-const BYTEPLUS_WATCH_FOR_MS = 3 * 60 * 60 * 1000;
+const BYTEPLUS_WATCH_FOR_MS = (TASK_EXPIRES_AFTER_S + 30 * 60) * 1000;
 
 const bytePlusBackend = {
     name: 'byteplus',
@@ -191,16 +209,16 @@ const bytePlusBackend = {
     configured: () => isBytePlusConfigured(),
     unavailable: () => NextResponse.json({ error: 'BYTEPLUS_API_KEY is not configured on the server' }, { status: 503 }),
     estimate: (endpoint, payload) => estimateBytePlusSeedance(endpoint, payload),
-    busy: () => !bytePlusSlots.available(),
+    busy: () => !queuesWhenBusy() && !bytePlusSlots.available(),
     // Requests using BytePlus-only inputs (asset://…, BytePlus originals) stay here.
     pins: (payload) => requiresBytePlus(payload),
     // A face block would very likely repeat on fal (same model and moderation),
     // and the fix is a trusted face on BytePlus — so answer with that instead.
     fallbackOnError: (error) => !(error instanceof BytePlusError && isFaceBlock(error.code)),
     async submit(endpoint, payload) {
-        const task = toArkTask(endpoint, payload, { model: bytePlusModelId() });
+        const task = toArkTask(endpoint, payload, { model: bytePlusModelId(), safetyIdentifier: safetyIdentifier() });
         const taskId = await createArkClient().createTask(task);
-        const requestId = encodeBytePlusRequestId(endpoint, taskId);
+        const requestId = encodeBytePlusRequestId(endpoint, taskId, { videoInput: hasVideoInput(task) });
         bytePlusSlots.take(requestId);
         watchBytePlus(requestId);
         return { request_id: requestId };
@@ -210,7 +228,7 @@ const bytePlusBackend = {
         if (!decoded) return null;
         let result;
         try {
-            result = toGatewayStatus(await createArkClient().getTask(decoded.taskId));
+            result = toGatewayStatus(await createArkClient().getTask(decoded.taskId), { videoInput: decoded.videoInput });
         } catch (error) {
             if (error instanceof BytePlusError && error.httpStatus === 404) {
                 bytePlusSlots.release(id);
@@ -227,33 +245,62 @@ const bytePlusBackend = {
     },
 };
 
-function watchBytePlus(requestId, startedAt = Date.now()) {
-    if (bytePlusWatched.has(requestId)) return;
-    bytePlusWatched.add(requestId);
-    const endpoint = bytePlusBackend.endpointOf(requestId);
+// Polls one job server-side until it ends (or forMs passes), recording the end
+// state and copying outputs to the library even if no browser is polling any
+// more. For backends whose outputs expire (BytePlus 24 h, Replicate 1 h).
+const watchedJobs = new Set();
+
+function watchJob(backend, requestId, { startedAt = Date.now(), intervalMs, forMs, kind = null, onEnd = () => {}, onGiveUp = () => {} }) {
+    if (watchedJobs.has(requestId)) return;
+    watchedJobs.add(requestId);
+    const endpoint = backend.endpointOf(requestId);
     const tick = async () => {
         let done = false;
         try {
-            if (!bytePlusBackend.configured()) return;
-            const result = await bytePlusBackend.poll(requestId);
+            if (!backend.configured()) return;
+            const result = await backend.poll(requestId);
             if (!result) done = true;
             else if (result.status !== 'processing') {
-                const info = endpoint ? getGatewayModel(endpoint) : null;
-                jobPolled({ backend: 'byteplus', endpoint, modelName: info ? `${info.name} (BytePlus)` : null, kind: 'video' }, requestId, result);
+                const info = endpoint ? backend.model(endpoint) : null;
+                jobPolled({ backend: backend.name, endpoint, modelName: info?.name ?? null, kind: info?.kind ?? kind }, requestId, result);
                 done = true;
             }
         } catch (error) {
-            console.warn(`[byteplus] watching ${requestId}: ${error.message}`);
+            console.warn(`[${backend.name}] watching ${requestId}: ${error.message}`);
         } finally {
-            if (done || Date.now() - startedAt > BYTEPLUS_WATCH_FOR_MS) {
-                bytePlusWatched.delete(requestId);
-                bytePlusSlots.release(requestId);
+            const givingUp = !done && Date.now() - startedAt > forMs;
+            if (givingUp) onGiveUp(requestId);
+            if (done || givingUp) {
+                watchedJobs.delete(requestId);
+                onEnd(requestId);
             } else {
-                setTimeout(tick, BYTEPLUS_WATCH_INTERVAL_MS).unref?.();
+                setTimeout(tick, intervalMs).unref?.();
             }
         }
     };
-    setTimeout(tick, BYTEPLUS_WATCH_INTERVAL_MS).unref?.();
+    setTimeout(tick, intervalMs).unref?.();
+}
+
+function watchBytePlus(requestId, startedAt = Date.now()) {
+    watchJob(bytePlusBackend, requestId, {
+        startedAt,
+        intervalMs: BYTEPLUS_WATCH_INTERVAL_MS,
+        forMs: BYTEPLUS_WATCH_FOR_MS,
+        kind: 'video',
+        onEnd: (id) => bytePlusSlots.release(id),
+        onGiveUp: cancelBytePlus,
+    });
+}
+
+// Past its expiry a task should be gone; if Ark still lists it as queued, cancel
+// it so it can't start (and bill) with nobody watching. A running task can't be
+// cancelled. Best effort.
+function cancelBytePlus(requestId) {
+    const decoded = decodeBytePlusRequestId(requestId);
+    if (!decoded) return;
+    createArkClient().cancelTask(decoded.taskId).catch((error) => {
+        if (!(error instanceof BytePlusError && error.httpStatus === 404)) console.warn(`[byteplus] could not cancel ${requestId}: ${error.message}`);
+    });
 }
 
 // After a restart, pick up BytePlus tasks still running (Ark keeps results 24 h).
@@ -298,7 +345,75 @@ const bytePlusImageBackend = {
     },
 };
 
-const BACKENDS = [higgsfieldBackend, bytePlusImageBackend, bytePlusBackend, falBackend];
+// Replicate (optional: REPLICATE_API_TOKEN) runs the catalog models whose
+// official Replicate listing is cheaper than fal (lib/replicate/models.js,
+// docs/backend-pricing.md). Requests Replicate can't run exactly as asked, and
+// any submit it refuses, go to fal. Replicate deletes outputs an hour after a
+// prediction, so each one is watched server-side and copied to the library.
+const REPLICATE_WATCH_INTERVAL_MS = 10_000;
+const REPLICATE_WATCH_FOR_MS = 2 * 60 * 60 * 1000;
+
+const replicateBackend = {
+    name: 'replicate',
+    mediaHosts: REPLICATE_MEDIA_HOSTS,
+    model(endpoint) {
+        if (!REPLICATE_ENDPOINTS.has(endpoint) || !isReplicateConfigured()) return null;
+        const model = getGatewayModel(endpoint);
+        return model ? { name: `${model.name} (Replicate)`, kind: kindForEndpoint(endpoint) } : null;
+    },
+    accepts: (endpoint, payload) => toReplicateRequest(endpoint, payload) !== null,
+    ownsRequestId: isReplicateRequestId,
+    endpointOf: (id) => decodeReplicateRequestId(id)?.endpoint ?? null,
+    configured: () => isReplicateConfigured(),
+    unavailable: () => NextResponse.json({ error: 'REPLICATE_API_TOKEN is not configured on the server' }, { status: 503 }),
+    estimate: (endpoint, payload) => estimateReplicateRequest(endpoint, payload),
+    fallbackOnError: true,
+    async submit(endpoint, payload) {
+        const { model, input } = toReplicateRequest(endpoint, payload);
+        const prediction = await createReplicateClient().createPrediction(model, input);
+        const requestId = encodeReplicateRequestId(endpoint, prediction.id);
+        watchReplicate(requestId);
+        return { request_id: requestId };
+    },
+    async poll(id) {
+        const decoded = decodeReplicateRequestId(id);
+        if (!decoded) return null;
+        try {
+            return toReplicateStatus(await createReplicateClient().getPrediction(decoded.predictionId));
+        } catch (error) {
+            if (error instanceof ReplicateError && error.httpStatus === 404) return null;
+            throw error;
+        }
+    },
+    errorResponse(error) {
+        const status = error instanceof ReplicateError ? error.httpStatus : 500;
+        return NextResponse.json({ error: error?.message || 'Replicate request failed' }, { status });
+    },
+};
+
+function watchReplicate(requestId, startedAt = Date.now()) {
+    watchJob(replicateBackend, requestId, {
+        startedAt,
+        intervalMs: REPLICATE_WATCH_INTERVAL_MS,
+        forMs: REPLICATE_WATCH_FOR_MS,
+        onGiveUp: (id) => {
+            const decoded = decodeReplicateRequestId(id);
+            if (decoded) createReplicateClient().cancelPrediction(decoded.predictionId).catch(() => {});
+        },
+    });
+}
+
+// After a restart, pick up Replicate predictions from the last hour (older
+// outputs are already deleted).
+if (isReplicateConfigured()) {
+    try {
+        for (const job of getLibrary().runningJobs('replicate', Date.now() - 60 * 60 * 1000)) watchReplicate(job.request_id, job.created_at);
+    } catch (error) {
+        console.warn(`[replicate] could not resume running predictions: ${error.message}`);
+    }
+}
+
+const BACKENDS = [higgsfieldBackend, bytePlusImageBackend, bytePlusBackend, replicateBackend, falBackend];
 for (const backend of BACKENDS) registerMediaHosts(backend.name, backend.mediaHosts);
 
 // Every backend that can run an endpoint, in preference order (the last is the fallback).
@@ -327,8 +442,7 @@ async function pollResult(id) {
 }
 
 async function submit(endpoint, request) {
-    const candidates = backendsForEndpoint(endpoint);
-    if (!candidates.length) return NextResponse.json({ error: `Unknown model endpoint: ${endpoint}` }, { status: 404 });
+    if (!backendsForEndpoint(endpoint).length) return NextResponse.json({ error: `Unknown model endpoint: ${endpoint}` }, { status: 404 });
 
     let payload;
     try {
@@ -347,6 +461,7 @@ async function submit(endpoint, request) {
     if (BYTEPLUS_ENDPOINTS.has(endpoint) && requiresBytePlus(payload) && !isBytePlusConfigured()) {
         return NextResponse.json({ error: 'This request uses BytePlus-only inputs (asset://… or BytePlus originals); set BYTEPLUS_API_KEY to run it' }, { status: 503 });
     }
+    const candidates = backendsForEndpoint(endpoint).filter((b) => !b.accepts || b.accepts(endpoint, payload));
     const response = await submitWithFallback(candidates, (backend) => submitTo(backend, endpoint, payload), {
         payload,
         busyResponse: (backend) => NextResponse.json({ error: `${backend.name} is already running its maximum number of jobs; this request uses inputs only ${backend.name} can read, so it can't move to another backend. Try again in a minute.` }, { status: 429 }),

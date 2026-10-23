@@ -427,6 +427,12 @@ function Viewer({ item, onClose, onChange, onDeleted, onComplete, onError }) {
               {item.estimateUsd === null || item.estimateUsd === undefined ? "unpriced" : formatUsd(item.estimateUsd)}
               {item.estimateBasis ? <span className="block text-white/35 break-words">{item.estimateBasis}</span> : null}
             </dd>
+            {item.actualUsd !== null && item.actualUsd !== undefined && (
+              <>
+                <dt className="text-white/40">Billed</dt>
+                <dd className="text-white/75">{formatUsd(item.actualUsd)} <span className="text-white/35">(from the backend&apos;s token count)</span></dd>
+              </>
+            )}
             {params.map(([k, v]) => (
               <FragmentRow key={k} label={k.replace(/_/g, " ")} value={Array.isArray(v) ? `${v.length} item${v.length === 1 ? "" : "s"}` : typeof v === "object" ? JSON.stringify(v) : String(v)} />
             ))}
@@ -611,7 +617,7 @@ function SpendPanel({ spend, error, onRefresh }) {
           {today.unpriced > 0 && <Chip tone="warn">{today.unpriced} unpriced (not counted)</Chip>}
         </div>
         <p className="text-[11px] text-white/40">
-          Amounts are the gateway&apos;s estimates at submit time. Unknown-price models are {caps.unknownPrice === "block" ? "blocked" : "allowed and counted as $0"} (SPEND_UNKNOWN_PRICE={caps.unknownPrice}).
+          Amounts are the gateway&apos;s estimates at submit time, replaced by the billed amount where the backend reports one (BytePlus). Unknown-price models are {caps.unknownPrice === "block" ? "blocked" : "allowed and counted as $0"} (SPEND_UNKNOWN_PRICE={caps.unknownPrice}).
         </p>
         {today.byModel.length > 0 && <ModelTable rows={today.byModel} />}
       </section>

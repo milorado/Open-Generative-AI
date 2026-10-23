@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createArkClient, classifyArkError, isBytePlusConfigured, bytePlusModelId, SEEDANCE_25_MODEL, BytePlusError, isFaceBlock, FACE_BLOCK_HELP } from '../lib/byteplus/client.js';
+import { createArkClient, classifyArkError, describeArkError, isBytePlusConfigured, bytePlusModelId, safetyIdentifier, SEEDANCE_25_MODEL, BytePlusError, isFaceBlock, FACE_BLOCK_HELP } from '../lib/byteplus/client.js';
 import { toArkImageRequest, estimateBytePlusImage, encodeImageRequestId, decodeImageRequestId, imageUrlFrom } from '../lib/byteplus/seedream.js';
 import { bytePlusT2iModels } from '../packages/studio/src/bytePlusModels.js';
 import {
@@ -13,12 +13,15 @@ import {
     isBytePlusRequestId,
     createSlots,
     concurrencyLimit,
+    queuesWhenBusy,
     requiresBytePlus,
     isBytePlusOnlyUrl,
+    hasVideoInput,
+    TASK_EXPIRES_AFTER_S,
 } from '../lib/byteplus/seedance.js';
 import { submitWithFallback } from '../lib/backendFallback.js';
 import { encodeRequestId as encodeFalRequestId } from '../lib/falGateway.js';
-import { estimateBytePlusSeedance, estimateCost, PRICES } from '../packages/studio/src/pricing.js';
+import { estimateBytePlusSeedance, bytePlusSeedanceUsd, estimateCost, PRICES } from '../packages/studio/src/pricing.js';
 
 const MODEL = { model: SEEDANCE_25_MODEL };
 
@@ -37,8 +40,12 @@ test('text-to-video maps to a text item and Ark parameters', () => {
         generate_audio: true,
         watermark: false,
         return_last_frame: true,
+        execution_expires_after: TASK_EXPIRES_AFTER_S,
         resolution: '1080p',
     });
+    assert.equal(TASK_EXPIRES_AFTER_S, 3 * 60 * 60);
+    const tagged = toArkTask('seedance-2.5', { prompt: 'x' }, { ...MODEL, safetyIdentifier: 'abc' });
+    assert.equal(tagged.safety_identifier, 'abc');
 });
 
 test('image-to-video sends first/last frames and forces an adaptive ratio', () => {
@@ -67,6 +74,7 @@ test('auto aspect and auto duration become adaptive and -1; durations are clampe
     assert.equal(auto.duration, -1);
     assert.equal(toArkTask('seedance-2.5', { prompt: 'x', duration: 45 }, MODEL).duration, 30);
     assert.equal(toArkTask('seedance-2.5', { prompt: 'x', duration: 2 }, MODEL).duration, 4);
+    assert.equal(toArkTask('seedance-2.5', { prompt: 'x', duration: -1 }, MODEL).duration, -1);
     assert.equal(toArkTask('seedance-2.5', { prompt: 'x', generate_audio: false }, MODEL).generate_audio, false);
     assert.throws(() => toArkTask('kling-v4', { prompt: 'x' }, MODEL), /Not a BytePlus/);
 });
@@ -83,7 +91,8 @@ test('Ark task states map to the gateway poll shape', () => {
 test('request ids round-trip and never collide with fal or Higgsfield ids', () => {
     const id = encodeRequestId('seedance-2.5-i2v', 'cgt-20261022-abc');
     assert.ok(isBytePlusRequestId(id));
-    assert.deepEqual(decodeRequestId(id), { endpoint: 'seedance-2.5-i2v', taskId: 'cgt-20261022-abc' });
+    assert.deepEqual(decodeRequestId(id), { endpoint: 'seedance-2.5-i2v', taskId: 'cgt-20261022-abc', videoInput: false });
+    assert.equal(decodeRequestId(encodeRequestId('seedance-2.5-reference', 'cgt-1', { videoInput: true })).videoInput, true);
     assert.equal(decodeRequestId(encodeFalRequestId('seedance-2.5', 'x')), null);
     assert.equal(decodeRequestId('hf_abc'), null);
     const foreign = 'bp_' + Buffer.from(JSON.stringify({ m: 'kling-v4', r: 'x' })).toString('base64url');
@@ -102,10 +111,55 @@ test('concurrency slots cap running tasks and expire stale ones', () => {
     assert.equal(slots.available(), true);
     slots.take('d');
     now = 2 * 60 * 60 * 1000;
+    assert.equal(slots.count(), 3, 'a queued task can outlive an hour');
+    now = TASK_EXPIRES_AFTER_S * 1000 + 1;
     assert.equal(slots.count(), 0);
+    assert.equal(queuesWhenBusy({}), true);
+    assert.equal(queuesWhenBusy({ BYTEPLUS_WHEN_BUSY: 'fal' }), false);
     assert.equal(concurrencyLimit({}), 3);
     assert.equal(concurrencyLimit({ BYTEPLUS_MAX_CONCURRENCY: '10' }), 10);
     assert.equal(concurrencyLimit({ BYTEPLUS_MAX_CONCURRENCY: 'x' }), 3);
+});
+
+test('finished tasks report what Ark billed; failures explain the error code', () => {
+    const done = toGatewayStatus({ status: 'succeeded', resolution: '720p', content: { video_url: 'https://x.volces.com/v.mp4' }, usage: { completion_tokens: 216000 } });
+    assert.deepEqual(done.usage, { tokens: 216000, usd: bytePlusSeedanceUsd(216000, { resolution: '720p' }) });
+    assert.equal(bytePlusSeedanceUsd(1e6, { resolution: '720p' }), 10.7);
+    assert.equal(bytePlusSeedanceUsd(1e6, { resolution: '1080p', videoInput: true }), 7);
+    assert.equal(bytePlusSeedanceUsd(1e6, {}), 11.7, 'unknown resolution prices at the 1080p rate');
+    assert.equal(toGatewayStatus({ status: 'succeeded', resolution: '720p', content: { video_url: 'https://x.volces.com/v.mp4' }, usage: { completion_tokens: 1e6 } }, { videoInput: true }).usage.usd, 6.4);
+    assert.equal(toGatewayStatus({ status: 'succeeded', content: { video_url: 'https://x.volces.com/v.mp4' } }).usage, undefined);
+    const moderated = toGatewayStatus({ status: 'failed', error: { code: 'OutputVideoSensitiveContentDetected', message: 'blocked' } });
+    assert.match(moderated.error, /wasn't billed/);
+    assert.match(toGatewayStatus({ status: 'expired' }).error, /expired.*not billed/);
+    assert.match(describeArkError('InputImageSensitiveContentDetected.PolicyViolation', 'x'), /copyright/);
+    assert.equal(hasVideoInput({ content: [{ role: 'reference_video' }] }), true);
+    assert.equal(hasVideoInput({ content: [{ role: 'reference_image' }] }), false);
+});
+
+test('Ark errors are classed by error code: account problems, busy, content', () => {
+    const err = (status, code, message = 'x') => classifyArkError(status, { error: { code, message } });
+    for (const code of ['SetLimitExceeded', 'ModelNotOpen', 'AccountOverdueError', 'AccessDenied', 'AuthenticationError', 'InvalidEndpointOrModel.NotFound']) {
+        const e = err(code === 'SetLimitExceeded' ? 429 : 403, code);
+        assert.equal(e.httpStatus, 502, code);
+        assert.equal(e.retryable, false, code);
+        assert.match(e.message, /account problem/, code);
+    }
+    assert.equal(err(429, 'QuotaExceeded', 'Your account [a] has exhausted its free trial quota for the [m] model.').httpStatus, 502);
+    for (const code of ['QuotaExceeded', 'ServerOverloaded', 'RequestBurstTooFast', 'InflightBatchsizeExceeded', 'RateLimitExceeded.EndpointRPMExceeded', 'ModelAccountRpmRateLimitExceeded']) {
+        const e = err(429, code, 'The request has exceeded the quota.');
+        assert.equal(e.httpStatus, 429, code);
+        assert.equal(e.retryable, true, code);
+    }
+    assert.match(err(400, 'InputVideoSensitiveContentDetected.PolicyViolation').message, /copyright/);
+    assert.equal(err(400, 'InputVideoSensitiveContentDetected.PolicyViolation').httpStatus, 400);
+});
+
+test('the safety identifier is a fixed 32-character hash per deployment', () => {
+    const a = safetyIdentifier({});
+    assert.match(a, /^[0-9a-f]{32}$/);
+    assert.equal(safetyIdentifier({}), a);
+    assert.notEqual(safetyIdentifier({ BYTEPLUS_SAFETY_ID: 'life-safe' }), a);
 });
 
 test('the Ark client sends bearer auth and the task body, and maps errors', async () => {
@@ -121,6 +175,9 @@ test('the Ark client sends bearer auth and the task body, and maps errors', asyn
     await assert.rejects(failing(401, { error: { message: 'bad key' } }).getTask('t'), (e) => e instanceof BytePlusError && e.httpStatus === 502);
     await assert.rejects(failing(429, { error: { message: 'busy' } }).getTask('t'), (e) => e.httpStatus === 429 && e.retryable);
     await assert.rejects(failing(400, { error: { code: 'InvalidParameter', message: 'ratio' } }).createTask({}), (e) => e.httpStatus === 400 && e.code === 'InvalidParameter');
+    const cancels = [];
+    await createArkClient({ apiKey: 'k', fetchImpl: async (url, init) => { cancels.push([init.method, url]); return ok({}); } }).cancelTask('cgt-9');
+    assert.deepEqual(cancels, [['DELETE', `${'https://ark.ap-southeast.bytepluses.com/api/v3'}/contents/generations/tasks/cgt-9`]]);
     const offline = createArkClient({ apiKey: 'k', fetchImpl: async () => { throw new Error('ECONNRESET'); } });
     await assert.rejects(offline.getTask('t'), (e) => e.httpStatus === 502 && e.retryable);
     assert.throws(() => createArkClient({ apiKey: '' }), (e) => e.httpStatus === 503);

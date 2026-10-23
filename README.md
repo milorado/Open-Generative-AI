@@ -123,8 +123,10 @@ With `BYTEPLUS_API_KEY` set, the three Seedance 2.5 endpoints (text, image and
 reference to video) run on BytePlus ModelArk, ByteDance's own API, at about half
 fal's price (e.g. 10 s at 720p ≈ $2.31 vs $4.73). fal stays the automatic
 fallback: when BytePlus already has `BYTEPLUS_MAX_CONCURRENCY` tasks running
-(default 3, the individual-account limit), or refuses a submit, the request runs
-on fal instead. BytePlus deletes outputs after 24 h, so the server watches each
+(default 3, the individual-account limit), new tasks wait in BytePlus's own
+queue (`BYTEPLUS_WHEN_BUSY=fal` sends them to fal instead); when BytePlus refuses
+a submit, the request runs on fal. Tasks expire after 3 h; the library records
+the tokens BytePlus actually billed. BytePlus deletes outputs after 24 h, so the server watches each
 task until it finishes and the library copies the video. Its terms forbid
 offering the API to outside users inside a creation tool, and real human faces
 need BytePlus's verified-portrait process. Code: `lib/byteplus/`.
@@ -137,6 +139,17 @@ days; preset digital characters and the private portrait library work via
 trusted face (BytePlus)* in Image Studio. Requests with BytePlus-only inputs stay
 on BytePlus, and face blocks aren't retried on fal. Full rules and workflow:
 **[docs/seedance-faces.md](docs/seedance-faces.md)**.
+
+### Replicate backend (optional)
+
+With `REPLICATE_API_TOKEN` set, models whose official Replicate listing is
+cheaper than fal run there: LTX-2.5 fast (54–67% less at 720p/1080p), FLUX.3
+image (50–74%), Kling 3 motion control (29–44%), HeyGen translate (33%) and Nano
+Banana 2.1 (16%). Requests Replicate can't run exactly as asked (an option it
+lacks, such as LTX's `auto` ratio) and any submit it refuses go to fal. Replicate
+deletes outputs an hour after a prediction, so the server watches each one and
+the library copies it. Prices and the comparison: [docs/backend-pricing.md](docs/backend-pricing.md).
+Code: `lib/replicate/`.
 
 ### Higgsfield backend (optional)
 

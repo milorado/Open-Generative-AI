@@ -278,6 +278,35 @@ test('delete removes the row and the local file, keeps the ledger, never calls t
     lib.close();
 });
 
+test('a billed amount from the backend replaces the estimate in the ledger', () => {
+    const lib = freshLibrary();
+    const job = submitted(lib, { usd: 0.5, kind: 'video', endpoint: 'seedance-2.5' });
+    jobPolled({ backend: 'fal' }, job.requestId, { status: 'completed', outputs: ['https://v3.fal.media/v.mp4'], usage: { tokens: 21600, usd: 0.2311 } }, { library: lib, copy: false });
+    const row = lib.getJob(job.jobId);
+    assert.equal(row.actual_usd, 0.2311);
+    assert.equal(row.usage_tokens, 21600);
+    assert.equal(row.committed_usd, 0.2311);
+    assert.equal(row.estimate_usd, 0.5);
+    assert.equal(lib.listItems({ kind: 'video' }).items[0].actualUsd, 0.2311);
+    // Without usage the estimate stays committed.
+    const other = submitted(lib, { usd: 0.1 });
+    jobPolled({ backend: 'fal' }, other.requestId, { status: 'completed', outputs: ['https://v3.fal.media/i.png'] }, { library: lib, copy: false });
+    assert.equal(lib.getJob(other.jobId).committed_usd, 0.1);
+    assert.equal(lib.getJob(other.jobId).actual_usd, null);
+});
+
+test('a version-1 library gains the usage columns when it reopens', () => {
+    const dir = path.join(tmpRoot, `d${++dirCount}`);
+    const lib = new Library(dir);
+    lib.db.exec('ALTER TABLE jobs DROP COLUMN actual_usd; ALTER TABLE jobs DROP COLUMN usage_tokens; PRAGMA user_version = 1');
+    lib.close();
+    const reopened = new Library(dir);
+    const columns = reopened.db.prepare('PRAGMA table_info(jobs)').all().map((c) => c.name);
+    assert.ok(columns.includes('actual_usd') && columns.includes('usage_tokens'));
+    assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version, 2);
+    reopened.close();
+});
+
 test('a poll for an id the library never saw is recorded unpriced', () => {
     const lib = freshLibrary();
     const r = jobPolled({ backend: 'fal', endpoint: 'flux-schnell', modelName: 'FLUX Schnell', kind: 'image' }, 'eyJold', { status: 'completed', outputs: ['https://v3.fal.media/o.png'] }, { library: lib, copy: false });

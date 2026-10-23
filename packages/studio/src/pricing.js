@@ -305,7 +305,9 @@ function billedSeconds(price, model, params, opts, notes) {
  * @returns {{ usd: number|null, basis: string, reason?: string }}
  */
 export function estimateCost(endpoint, params = {}, opts = {}) {
-  const price = Object.hasOwn(PRICES, endpoint) ? PRICES[endpoint] : null;
+  // opts.priceTable prices the same request on another backend (REPLICATE_PRICES).
+  const table = opts?.priceTable || PRICES;
+  const price = Object.hasOwn(table, endpoint) ? table[endpoint] : null;
   if (!price || price.usd === null || price.usd === undefined) return { usd: null, basis: 'unknown' };
   const model = gatewayModels[endpoint];
   params = params || {};
@@ -445,6 +447,42 @@ export function estimateBatch(rows = []) {
   return { usd: round(total), complete: unknown === 0, unknown, items };
 }
 
+// ── Replicate (optional second backend, lib/replicate) ──────────────────────
+// Official listings that are cheaper than fal for the same model
+// (docs/backend-pricing.md). Read from each model page's billing config on
+// 2026-10-23. Same shapes as PRICES; anything not overridden (length rules,
+// max seconds) is fal's entry for the endpoint.
+const REPLICATE_CHECKED = '2026-10-23';
+const replicatePrice = (endpoint, model, override) => ({
+  ...PRICES[endpoint],
+  notes: undefined,
+  ...override,
+  source: `https://replicate.com/${model}`,
+  checked: REPLICATE_CHECKED,
+});
+const LTX_REPLICATE = { usd: 0.24, byResolution: { '720p': 0.03, '1080p': 0.06, '1440p': 0.12, '2160p': 0.24 } };
+const FLUX3_REPLICATE = { unit: 'image', usd: 0.3035, byResolution: { '1k': 0.024, '2k': 0.05, '4k': 0.3035 }, mpByResolution: undefined };
+const NANO_REPLICATE = { usd: 0.1134, byResolution: { '1k': 0.0336, '2k': 0.0504, '4k': 0.1134 }, perInputImageOver: undefined };
+
+export const REPLICATE_PRICES = {
+  'ltx-2.5-fast': replicatePrice('ltx-2.5-fast', 'lightricks/ltx-2.5-fast', LTX_REPLICATE),
+  'ltx-2.5-fast-i2v': replicatePrice('ltx-2.5-fast-i2v', 'lightricks/ltx-2.5-fast', LTX_REPLICATE),
+  'flux-3': replicatePrice('flux-3', 'black-forest-labs/flux-3-image', FLUX3_REPLICATE),
+  'flux-3-edit': replicatePrice('flux-3-edit', 'black-forest-labs/flux-3-image', FLUX3_REPLICATE),
+  'nano-banana-2.1': replicatePrice('nano-banana-2.1', 'google/nano-banana-2.1', NANO_REPLICATE),
+  'nano-banana-2.1-edit': replicatePrice('nano-banana-2.1-edit', 'google/nano-banana-2.1', NANO_REPLICATE),
+  'kling-v3-pro-motion-control': replicatePrice('kling-v3-pro-motion-control', 'kwaivgi/kling-v3-motion-control', { usd: 0.12 }),
+  'kling-v3-standard-motion-control': replicatePrice('kling-v3-standard-motion-control', 'kwaivgi/kling-v3-motion-control', { usd: 0.07 }),
+  'heygen-translate': replicatePrice('heygen-translate', 'heygen/video-translate', { usd: 0.0667 }),
+};
+
+/** Prices a request on Replicate (same params and opts as estimateCost). */
+export function estimateReplicate(endpoint, params = {}, opts = {}) {
+  if (!Object.hasOwn(REPLICATE_PRICES, endpoint)) return { usd: null, basis: 'unknown' };
+  const estimate = estimateCost(endpoint, params, { ...opts, priceTable: REPLICATE_PRICES });
+  return estimate.usd === null ? estimate : { ...estimate, basis: `Replicate: ${estimate.basis}` };
+}
+
 // ── BytePlus ModelArk (optional Seedance 2.5 backend, lib/byteplus) ─────────
 // Token billing from BytePlus's own pricing page
 // (https://ai.byteplus.com/ark/region:ap-southeast-1/docs/model-pricing, checked 2026-10-22):
@@ -464,6 +502,14 @@ export const BYTEPLUS_SEEDANCE_PRICES = {
   source: 'https://ai.byteplus.com/ark/region:ap-southeast-1/docs/model-pricing',
   checked: '2026-10-22',
 };
+
+// What a finished BytePlus Seedance task cost: Ark reports the billed tokens
+// (usage.completion_tokens); unknown resolutions price at the 1080p rate.
+export function bytePlusSeedanceUsd(tokens, { resolution, videoInput = false } = {}) {
+  const table = videoInput ? BYTEPLUS_SEEDANCE_PRICES.perMillionWithVideo : BYTEPLUS_SEEDANCE_PRICES.perMillion;
+  const rate = table[lower(resolution ?? '')] ?? table['1080p'];
+  return round(tokens / 1e6 * rate);
+}
 
 // Prices a Seedance 2.5 request on BytePlus from the studio params (same shape as
 // estimateCost). opts.inputVideoSeconds overrides the conservative 30 s assumption.
