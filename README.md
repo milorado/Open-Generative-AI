@@ -117,6 +117,18 @@ jobs use its `/estimate` endpoint) and refuses with **402** when it would exceed
 `MAX_REQUEST_USD` or the UTC-day `DAILY_SPEND_CAP_USD`. Failed jobs count $0.
 See `.env.example` for the knobs.
 
+### BytePlus backend for Seedance 2.5 (optional)
+
+With `BYTEPLUS_API_KEY` set, the three Seedance 2.5 endpoints (text, image and
+reference to video) run on BytePlus ModelArk, ByteDance's own API, at about half
+fal's price (e.g. 10 s at 720p ≈ $2.31 vs $4.73). fal stays the automatic
+fallback: when BytePlus already has `BYTEPLUS_MAX_CONCURRENCY` tasks running
+(default 3, the individual-account limit), or refuses a submit, the request runs
+on fal instead. BytePlus deletes outputs after 24 h, so the server watches each
+task until it finishes and the library copies the video. Its terms forbid
+offering the API to outside users inside a creation tool, and real human faces
+need BytePlus's verified-portrait process. Code: `lib/byteplus/`.
+
 ### Higgsfield backend (optional)
 
 With `HIGGSFIELD_API_KEY` + `HIGGSFIELD_SECRET` set, the gateway also runs

@@ -36,6 +36,7 @@ out/
 .env
 .env.*
 !.env.example
+!deploy/.env.production.example
 
 # Local studio data (library database, copied media, clipping jobs)
 /data/

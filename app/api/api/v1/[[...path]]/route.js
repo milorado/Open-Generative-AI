@@ -16,6 +16,21 @@ import {
     pollHiggsfield,
 } from '@/lib/higgsfield/gateway';
 import { higgsfieldT2iModels, higgsfieldI2iModels, higgsfieldCharacterModels } from 'studio/src/higgsfieldModels.js';
+import { createArkClient, isBytePlusConfigured, bytePlusModelId, BytePlusError } from '@/lib/byteplus/client';
+import {
+    BYTEPLUS_ENDPOINTS,
+    BYTEPLUS_MEDIA_HOSTS,
+    toArkTask,
+    toGatewayStatus,
+    isBytePlusRequestId,
+    encodeRequestId as encodeBytePlusRequestId,
+    decodeRequestId as decodeBytePlusRequestId,
+    createSlots,
+    concurrencyLimit,
+} from '@/lib/byteplus/seedance';
+import { estimateBytePlusSeedance } from 'studio/src/pricing.js';
+import { getLibrary } from '@/lib/library';
+import { submitWithFallback } from '@/lib/backendFallback';
 
 // Our generation gateway. The studio client (packages/studio/src/muapi.js)
 // calls /api/api/v1/* with MuAPI-shaped requests; we run them on a backend
@@ -149,10 +164,110 @@ const higgsfieldBackend = {
     },
 };
 
-const BACKENDS = [higgsfieldBackend, falBackend];
+// BytePlus ModelArk (optional: BYTEPLUS_API_KEY) runs the Seedance 2.5 endpoints
+// (text, image and reference to video) at roughly half fal's price. It only
+// claims them while configured; otherwise, when BYTEPLUS_MAX_CONCURRENCY tasks
+// (default 3) are already running, or when BytePlus refuses a submit, the same
+// request goes to fal. Ark deletes outputs after 24 h, so every task is also
+// watched server-side until it finishes, which records it and copies the video
+// to the library even if no browser is polling any more.
+const bytePlusSlots = createSlots({ limit: concurrencyLimit() });
+const bytePlusWatched = new Set();
+const BYTEPLUS_WATCH_INTERVAL_MS = 20_000;
+const BYTEPLUS_WATCH_FOR_MS = 3 * 60 * 60 * 1000;
+
+const bytePlusBackend = {
+    name: 'byteplus',
+    mediaHosts: BYTEPLUS_MEDIA_HOSTS,
+    model(endpoint) {
+        if (!BYTEPLUS_ENDPOINTS.has(endpoint) || !isBytePlusConfigured()) return null;
+        const model = getGatewayModel(endpoint);
+        return model ? { name: `${model.name} (BytePlus)`, kind: 'video' } : null;
+    },
+    ownsRequestId: isBytePlusRequestId,
+    endpointOf: (id) => decodeBytePlusRequestId(id)?.endpoint ?? null,
+    configured: () => isBytePlusConfigured(),
+    unavailable: () => NextResponse.json({ error: 'BYTEPLUS_API_KEY is not configured on the server' }, { status: 503 }),
+    estimate: (endpoint, payload) => estimateBytePlusSeedance(endpoint, payload),
+    busy: () => !bytePlusSlots.available(),
+    fallbackOnError: true,
+    async submit(endpoint, payload) {
+        const task = toArkTask(endpoint, payload, { model: bytePlusModelId() });
+        const taskId = await createArkClient().createTask(task);
+        const requestId = encodeBytePlusRequestId(endpoint, taskId);
+        bytePlusSlots.take(requestId);
+        watchBytePlus(requestId);
+        return { request_id: requestId };
+    },
+    async poll(id) {
+        const decoded = decodeBytePlusRequestId(id);
+        if (!decoded) return null;
+        let result;
+        try {
+            result = toGatewayStatus(await createArkClient().getTask(decoded.taskId));
+        } catch (error) {
+            if (error instanceof BytePlusError && error.httpStatus === 404) {
+                bytePlusSlots.release(id);
+                return null;
+            }
+            throw error;
+        }
+        if (result.status !== 'processing') bytePlusSlots.release(id);
+        return result;
+    },
+    errorResponse(error) {
+        const status = error instanceof BytePlusError ? error.httpStatus : 500;
+        return NextResponse.json({ error: error?.message || 'BytePlus request failed' }, { status });
+    },
+};
+
+function watchBytePlus(requestId, startedAt = Date.now()) {
+    if (bytePlusWatched.has(requestId)) return;
+    bytePlusWatched.add(requestId);
+    const endpoint = bytePlusBackend.endpointOf(requestId);
+    const tick = async () => {
+        let done = false;
+        try {
+            if (!bytePlusBackend.configured()) return;
+            const result = await bytePlusBackend.poll(requestId);
+            if (!result) done = true;
+            else if (result.status !== 'processing') {
+                const info = endpoint ? getGatewayModel(endpoint) : null;
+                jobPolled({ backend: 'byteplus', endpoint, modelName: info ? `${info.name} (BytePlus)` : null, kind: 'video' }, requestId, result);
+                done = true;
+            }
+        } catch (error) {
+            console.warn(`[byteplus] watching ${requestId}: ${error.message}`);
+        } finally {
+            if (done || Date.now() - startedAt > BYTEPLUS_WATCH_FOR_MS) {
+                bytePlusWatched.delete(requestId);
+                bytePlusSlots.release(requestId);
+            } else {
+                setTimeout(tick, BYTEPLUS_WATCH_INTERVAL_MS).unref?.();
+            }
+        }
+    };
+    setTimeout(tick, BYTEPLUS_WATCH_INTERVAL_MS).unref?.();
+}
+
+// After a restart, pick up BytePlus tasks still running (Ark keeps results 24 h).
+if (isBytePlusConfigured()) {
+    try {
+        const since = Date.now() - 24 * 60 * 60 * 1000;
+        for (const job of getLibrary().runningJobs('byteplus', since)) {
+            bytePlusSlots.take(job.request_id);
+            watchBytePlus(job.request_id, job.created_at);
+        }
+    } catch (error) {
+        console.warn(`[byteplus] could not resume running tasks: ${error.message}`);
+    }
+}
+
+const BACKENDS = [higgsfieldBackend, bytePlusBackend, falBackend];
 for (const backend of BACKENDS) registerMediaHosts(backend.name, backend.mediaHosts);
 
-const backendForEndpoint = (endpoint) => BACKENDS.find((b) => b.model(endpoint));
+// Every backend that can run an endpoint, in preference order (the last is the fallback).
+const backendsForEndpoint = (endpoint) => BACKENDS.filter((b) => b.model(endpoint));
 const backendForRequestId = (id) => BACKENDS.find((b) => b.ownsRequestId(id));
 
 // ─── Handlers ────────────────────────────────────────────────────────────────
@@ -177,9 +292,8 @@ async function pollResult(id) {
 }
 
 async function submit(endpoint, request) {
-    const backend = backendForEndpoint(endpoint);
-    if (!backend) return NextResponse.json({ error: `Unknown model endpoint: ${endpoint}` }, { status: 404 });
-    const info = backend.model(endpoint);
+    const candidates = backendsForEndpoint(endpoint);
+    if (!candidates.length) return NextResponse.json({ error: `Unknown model endpoint: ${endpoint}` }, { status: 404 });
 
     let payload;
     try {
@@ -191,6 +305,21 @@ async function submit(endpoint, request) {
         return NextResponse.json({ error: 'Expected a JSON object body' }, { status: 400 });
     }
 
+    // Preferred backends that are at their concurrency limit are skipped; one that
+    // refuses the submit hands the request to the next (each attempt is priced
+    // and cap-checked on its own, and a refused attempt is recorded as failed, $0).
+    const response = await submitWithFallback(candidates, (backend) => submitTo(backend, endpoint, payload), {
+        onFallback: (backend, next, error) => console.warn(`[gateway] ${backend.name} refused ${endpoint} (${error?.message}); falling back to ${next.name}`),
+    });
+    return response || NextResponse.json({ error: 'No backend accepted the request' }, { status: 503 });
+}
+
+// One submit attempt on one backend -> { ok, response, error? }. Only a backend
+// that threw on submit returns ok: false (fallback-eligible); spend-cap refusals
+// and missing configuration are final answers.
+async function submitTo(backend, endpoint, payload) {
+    const info = backend.model(endpoint);
+    const final = (response) => ({ ok: true, response });
     // Spend check first: a refused request never reaches the backend (402),
     // even when the backend isn't configured.
     let estimate;
@@ -203,20 +332,21 @@ async function submit(endpoint, request) {
     if (!backend.configured()) {
         // Nothing will run: answer a cap refusal first, else 503, and record nothing.
         const check = checkJob(jobInfo);
-        return check.ok ? backend.unavailable() : NextResponse.json(check.body, { status: check.status });
+        return final(check.ok ? backend.unavailable() : NextResponse.json(check.body, { status: check.status }));
     }
     const job = beginJob(jobInfo);
-    if (!job.ok) return NextResponse.json(job.body, { status: job.status });
+    if (!job.ok) return final(NextResponse.json(job.body, { status: job.status }));
     try {
         const { request_id } = await backend.submit(endpoint, payload);
         jobAccepted(job.jobId, request_id);
-        return NextResponse.json({
+        return final(NextResponse.json({
             request_id,
+            backend: backend.name,
             cost_estimate: { usd: estimate?.usd ?? null, basis: estimate?.basis || 'unknown', counted: job.priced },
-        });
+        }));
     } catch (error) {
         jobRejected(job.jobId, error?.message || 'submit failed');
-        return backend.errorResponse(error);
+        return { ok: false, response: backend.errorResponse(error), error };
     }
 }
 

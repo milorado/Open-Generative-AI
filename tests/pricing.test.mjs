@@ -32,8 +32,8 @@ test('flux-schnell: one 1 MP image at $0.003/MP', () => {
 test('seedance-2.5: 10 s at the default 720p', () => {
   const est = estimateCost('seedance-2.5', { prompt: 'x', duration: 10, aspect_ratio: '16:9' });
   positive(est);
-  assert.equal(est.usd, 5.676);
-  assert.match(est.basis, /10s × \$0\.5676\/s @ 720p/);
+  assert.equal(est.usd, 4.73);
+  assert.match(est.basis, /10s × \$0\.473\/s @ 720p/);
   // 1080p costs more; 21:9 adds padding; missing duration falls back to the catalog default (5 s).
   assert.ok(estimateCost('seedance-2.5', { duration: 10, resolution: '1080p' }).usd > est.usd);
   assert.ok(estimateCost('seedance-2.5', { duration: 10, aspect_ratio: '21:9' }).usd > est.usd);
@@ -88,7 +88,7 @@ test('estimateBatch sums rows and flags unknowns', () => {
     { endpoint: 'seedance-2.5', params: { duration: 10 } },
     { endpoint: 'nope' },
   ]);
-  assert.equal(batch.usd, 5.706);
+  assert.equal(batch.usd, 4.76);
   assert.equal(batch.unknown, 1);
   assert.equal(batch.complete, false);
   assert.equal(batch.items.length, 3);

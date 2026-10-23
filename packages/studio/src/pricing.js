@@ -37,7 +37,7 @@ const NOTES = {
   nano21: 'Text/thinking tokens (per 1M): $1.764 input, $8.823 output. Image tokens (per 1M): $1.764 input, $35.294 output. Changing the resolution parameter significantly affects cost. Representative cost table on the page (one output image, ~100-token prompt, medium thinking): 1K $0.040 (text-to-image) / $0.044 (edit with two 1K input images); 2K $0.059 / $0.063; 4K $0.134 / $0.138. "Every 1,000 prompt or system prompt tokens adds about $0.002."',
   flux3: 'Image pricing varies by resolution. A 1K (1 MP) image costs $0.048. Page also says "One flat price per image, set by resolution" and "Choose a resolution tier from 512sq up to 4k (16MP)". Billing unit on the page: megapixels at $0.048. No 2K price is given; ASSUMPTION: 2k = 4 MP (the 1k=1MP / 4k=16MP tiers scale with the square of the "k").',
   seedream: 'Tentative pricing is $0.0675 per output image for an area up to and including 1536 × 1536 pixels, or $0.135 per output image for an area above 1536 × 1536 and up to 2048 × 2048 pixels. For example, 2 images at 1536 × 1536 would cost $0.135. Final pricing is not yet confirmed.',
-  seedance25: 'For every second of 720p video you generate, you will be charged roughly $0.5676/second, and for 480p you will be charged $0.2646/second, and for every second of 1080p video, you will be charged roughly $1.396278 per second. Your request will cost $0.02568 per 1,000 tokens for 480p and 720p, and $0.02808 per 1,000 tokens for 1080p. The number of tokens is given by (height of output video * width of output video * duration * 24) / 1024. ASSUMPTION: aspectMultiplier 21:9 = 1.32 is our padding (21:9 at the same height has ~31% more pixels than 16:9); the page gives no per-aspect sizes.',
+  seedance25: 'For 480p, your request will cost roughly $0.2205 per second of generated video, for 720p, you will be charged roughly $0.4730 per second of generated video, and for 1080p, roughly $1.164 per second of generated video. Your request will cost $0.0214 per 1,000 tokens for 480p and 720p video and roughly $0.0234 per 1,000 tokens for 1080p. The number of tokens is roughly given by (height of output video * width of output video * (input video duration + output video duration) * 24) / 1024. (Rechecked 2026-10-22 evening: fal lowered these from $0.2646/$0.5676/$1.396278.) ASSUMPTION: aspectMultiplier 21:9 = 1.32 is our padding (21:9 at the same height has ~31% more pixels than 16:9); the page gives no per-aspect sizes.',
   seedance20fast: 'For every second of 720p video you generated, you will be charged $0.2419/second. Your request will cost $0.0112 per 1,000 tokens. The number of tokens is given by (height of output video * width of output video * duration * 24) / 1024. No 480p per-second figure is given, so 480p is estimated at the 720p rate (upper bound). ASSUMPTION: aspectMultiplier 21:9 = 1.32 is our padding.',
   kling4: 'Video costs $0.157 per second at 720p and $0.235 per second at 1080p. (Page also says "API access is coming soon.")',
   kling3pro: 'For every second of video you generated, you will be charged $0.112 (audio off) or $0.168 (audio on), if voice control is used while generating audio you will be charged $0.196. For example, a 5s video with audio on and voice control will cost $0.98',
@@ -91,7 +91,7 @@ const P = {
   },
 
   // ── Text-to-video ────────────────────────────────────────────────────────
-  'seedance-2.5': { unit: 'second', usd: 0.5676, byResolution: { '480p': 0.2646, '720p': 0.5676, '1080p': 1.396278 }, aspectMultiplier: { '21:9': 1.32 }, length: 'param', notes: NOTES.seedance25 },
+  'seedance-2.5': { unit: 'second', usd: 0.473, byResolution: { '480p': 0.2205, '720p': 0.473, '1080p': 1.164 }, aspectMultiplier: { '21:9': 1.32 }, length: 'param', notes: NOTES.seedance25 },
   'seedance-2.0-fast': { unit: 'second', usd: 0.2419, byResolution: { '720p': 0.2419 }, aspectMultiplier: { '21:9': 1.32 }, length: 'param', notes: NOTES.seedance20fast },
   'kling-v4': { unit: 'second', usd: 0.235, byResolution: { '720p': 0.157, '1080p': 0.235 }, length: 'param', defaultSeconds: 5, notes: NOTES.kling4 },
   'kling-v3-pro': { unit: 'second', usd: 0.168, byAudio: { on: 0.168, off: 0.112 }, length: 'param', notes: NOTES.kling3pro },
@@ -103,7 +103,7 @@ const P = {
   },
 
   // ── Image-to-video ───────────────────────────────────────────────────────
-  'seedance-2.5-i2v': { unit: 'second', usd: 0.5676, byResolution: { '480p': 0.2646, '720p': 0.5676, '1080p': 1.396278 }, aspectMultiplier: { '21:9': 1.32 }, length: 'param', notes: NOTES.seedance25 },
+  'seedance-2.5-i2v': { unit: 'second', usd: 0.473, byResolution: { '480p': 0.2205, '720p': 0.473, '1080p': 1.164 }, aspectMultiplier: { '21:9': 1.32 }, length: 'param', notes: NOTES.seedance25 },
   'seedance-2.0-fast-i2v': { unit: 'second', usd: 0.2419, byResolution: { '720p': 0.2419 }, aspectMultiplier: { '21:9': 1.32 }, length: 'param', notes: NOTES.seedance20fast },
   'kling-v4-i2v': { unit: 'second', usd: 0.235, byResolution: { '720p': 0.157, '1080p': 0.235 }, length: 'param', defaultSeconds: 5, notes: NOTES.kling4 },
   'kling-v3-pro-i2v': { unit: 'second', usd: 0.168, byAudio: { on: 0.168, off: 0.112 }, length: 'param', notes: NOTES.kling3pro },
@@ -116,9 +116,9 @@ const P = {
 
   // ── Reference-to-video ───────────────────────────────────────────────────
   'seedance-2.5-reference': {
-    unit: 'second', usd: 0.5676, byResolution: { '480p': 0.2646, '720p': 0.5676, '1080p': 1.396278 }, aspectMultiplier: { '21:9': 1.32 },
+    unit: 'second', usd: 0.473, byResolution: { '480p': 0.2205, '720p': 0.473, '1080p': 1.164 }, aspectMultiplier: { '21:9': 1.32 },
     videoInputMultiplier: 0.6, length: 'param',
-    notes: 'For every second of 720p video you generate, you will be charged roughly $0.5676/second, and for 480p you will be charged $0.2646/second, and for every second of 1080p video, you will be charged roughly $1.396278 per second. Your request will cost $0.02568 per 1,000 tokens for 480p and 720p, and $0.02808 per 1,000 tokens for 1080p. The number of tokens is given by (height of output video * width of output video * (input video duration + output video duration) * 24) / 1024. If video inputs are provided the price is multiplied by 0.6. With video inputs and 720p resolution, the price is roughly $0.34056 per second.',
+    notes: 'For 480p, your request will cost roughly $0.2205 per second of generated video, for 720p, you will be charged roughly $0.4730 per second of generated video, and for 1080p, roughly $1.164 per second of generated video. Your request will cost $0.0214 per 1,000 tokens for 480p and 720p video and roughly $0.0234 per 1,000 tokens for 1080p video. The number of tokens is roughly given by (height of output video * width of output video * (input video duration + output video duration) * 24) / 1024. If video inputs are provided the price is multiplied by 0.6. With video inputs and 720p resolution, the price is roughly $0.2838 per second of generated video. With video references, you will be charged for both input and output videos. (Rechecked 2026-10-22 evening; fal lowered these.)',
   },
 
   // ── Video-to-video ───────────────────────────────────────────────────────
@@ -443,4 +443,60 @@ export function estimateBatch(rows = []) {
     return { endpoint: row.endpoint, count, ...est };
   });
   return { usd: round(total), complete: unknown === 0, unknown, items };
+}
+
+// ── BytePlus ModelArk (optional Seedance 2.5 backend, lib/byteplus) ─────────
+// Token billing from BytePlus's own pricing page
+// (https://ai.byteplus.com/ark/region:ap-southeast-1/docs/model-pricing, checked 2026-10-22):
+// tokens = (input video s + output s) × width × height × 24 / 1024, at $/M tokens
+// $10.70 (480p/720p) or $11.70 (1080p) without video input, $6.40 / $7.00 with
+// video input; audio doesn't change the price. That is ≈ $0.1028 / $0.2311 /
+// $0.5686 per output second at 480p / 720p / 1080p (16:9). Video-input jobs also
+// have a minimum charge whose amount the page doesn't publish.
+export const BYTEPLUS_SEEDANCE_PRICES = {
+  endpoints: ['seedance-2.5', 'seedance-2.5-i2v', 'seedance-2.5-reference'],
+  pixels: { '480p': 854 * 480, '720p': 1280 * 720, '1080p': 1920 * 1080 },
+  perMillion: { '480p': 10.7, '720p': 10.7, '1080p': 11.7 },
+  perMillionWithVideo: { '480p': 6.4, '720p': 6.4, '1080p': 7.0 },
+  aspectMultiplier: { '21:9': 1.32 }, // our padding, as for fal
+  autoDurationSeconds: 15,            // duration -1 / 'auto': the model picks; assume 15 s
+  maxInputVideoSeconds: 30,           // reference videos total ≤ 30 s
+  source: 'https://ai.byteplus.com/ark/region:ap-southeast-1/docs/model-pricing',
+  checked: '2026-10-22',
+};
+
+// Prices a Seedance 2.5 request on BytePlus from the studio params (same shape as
+// estimateCost). opts.inputVideoSeconds overrides the conservative 30 s assumption.
+export function estimateBytePlusSeedance(endpoint, params = {}, opts = {}) {
+  const P = BYTEPLUS_SEEDANCE_PRICES;
+  if (!P.endpoints.includes(endpoint)) return { usd: null, basis: 'unknown' };
+  params = params || {};
+  const model = gatewayModels[endpoint];
+  const resolution = lower(params.resolution ?? inputDefault(model, 'resolution') ?? '720p');
+  const pixels = P.pixels[resolution] ?? P.pixels['1080p'];
+  const notes = [];
+  let seconds = num(params.duration ?? inputDefault(model, 'duration'));
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    seconds = P.autoDurationSeconds;
+    notes.push(`duration auto → assumed ${seconds}s`);
+  }
+  const hasVideo = (Array.isArray(params.videos_list) && params.videos_list.length > 0)
+    || (Array.isArray(params.video_files) && params.video_files.length > 0);
+  let inSec = 0;
+  if (hasVideo) {
+    inSec = num(opts.inputVideoSeconds);
+    if (!Number.isFinite(inSec)) {
+      inSec = P.maxInputVideoSeconds;
+      notes.push(`input video length unknown → assumed ${inSec}s (max)`);
+    }
+  }
+  const rate = (hasVideo ? P.perMillionWithVideo : P.perMillion)[resolution] ?? (hasVideo ? P.perMillionWithVideo : P.perMillion)['1080p'];
+  const aspect = P.aspectMultiplier[params.aspect_ratio] ?? 1;
+  const tokens = (seconds + inSec) * pixels * 24 / 1024 * aspect;
+  const usd = round(tokens / 1e6 * rate);
+  let basis = `BytePlus ${seconds}s${inSec ? ` + ${inSec}s input video` : ''} @ ${resolution}: ${Math.round(tokens).toLocaleString('en-US')} tokens × $${rate}/M`;
+  if (aspect !== 1) notes.push(`${params.aspect_ratio} padding ×${aspect}`);
+  if (hasVideo) notes.push('plus an unpublished minimum charge for video-input jobs');
+  if (notes.length) basis += ` (${notes.join('; ')})`;
+  return { usd, basis };
 }
