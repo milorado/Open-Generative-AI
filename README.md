@@ -151,6 +151,16 @@ deletes outputs an hour after a prediction, so the server watches each one and
 the library copies it. Prices and the comparison: [docs/backend-pricing.md](docs/backend-pricing.md).
 Code: `lib/replicate/`.
 
+### 3D Studio and the Tripo backend (optional)
+
+Sidebar → **3D**: image or text to a textured 3D model (GLB) with Tripo P2
+(clean, game-ready topology) or H3.1 (more detail, cheaper), shown in an
+in-browser viewer (`<model-viewer>`) and saved in the Library under **3D**.
+With `TRIPO_API_KEY` set, the four endpoints run on Tripo's own API; fal's
+Tripo listings are the fallback at the same price. Content-policy refusals
+aren't retried on fal. Rigging and animation are phase 2 of
+[docs/3d-tab-plan.md](docs/3d-tab-plan.md). Code: `lib/tripo/`.
+
 ### Higgsfield backend (optional)
 
 With `HIGGSFIELD_API_KEY` + `HIGGSFIELD_SECRET` set, the gateway also runs

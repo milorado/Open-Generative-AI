@@ -45,6 +45,9 @@ const NOTES = {
   ltx25fast: 'Billing is calculated per second of video generated: $0.09 at 720p, $0.13 at 1080p, $0.19 at 1440p, and $0.30 at 4K. Native audio is included at every resolution. For example, a 10-second video at 1080p costs $1.30.',
   aceStep: 'Your request will cost $0.0002 per second of generated audio. For $1 you can generate 5,000 seconds (approximately 83.33 minutes) of music from lyrics.',
   kokoro: 'Your request will cost $0.02 per 1000 character.',
+  tripoP2: 'P2 costs $1.00 without textures, $1.10 with fast or standard textures, $1.20 with detailed textures, or $1.30 with extreme textures. PBR enables textures and uses the selected texture rate. Quad topology adds no extra charge. (Checked 2026-10-24.)',
+  tripoH31Text: 'Your request will cost $0.10 (without textures), $0.20 (with standard textures), or $0.30 (with HD textures), plus an additional $0.20 for detailed geometry and $0.05 for quad mesh if selected. (Checked 2026-10-24.)',
+  tripoH31Image: 'Your request will cost $0.20 (without textures), $0.30 (with standard textures), or $0.40 (with HD textures), plus an additional $0.20 for detailed geometry and $0.05 for quad mesh if selected. (Checked 2026-10-24.)',
 };
 
 const P = {
@@ -189,6 +192,13 @@ const P = {
     notes: `${NOTES.aceStep} (Output = original track + added time; unknown track length is taken as 240 s.)`,
   },
 
+  // ── 3D (Tripo models on fal; lib/tripo charges the same credits direct) ──────
+  // Textured = texture or PBR on (PBR forces texture). Same for text and image on P2.
+  'tripo-p2-text': { unit: 'model3d', usd: 1.30, bare: 1.00, textured: 1.10, textureAdd: { fast: 0, standard: 0, detailed: 0.10, extreme: 0.20 }, quad: 0, notes: NOTES.tripoP2, checked: '2026-10-24' },
+  'tripo-p2-image': { unit: 'model3d', usd: 1.30, bare: 1.00, textured: 1.10, textureAdd: { fast: 0, standard: 0, detailed: 0.10, extreme: 0.20 }, quad: 0, notes: NOTES.tripoP2, checked: '2026-10-24' },
+  'tripo-h31-text': { unit: 'model3d', usd: 0.55, bare: 0.10, textured: 0.20, textureAdd: { standard: 0, detailed: 0.10 }, detailedGeometry: 0.20, quad: 0.05, notes: NOTES.tripoH31Text, checked: '2026-10-24' },
+  'tripo-h31-image': { unit: 'model3d', usd: 0.65, bare: 0.20, textured: 0.30, textureAdd: { standard: 0, detailed: 0.10 }, detailedGeometry: 0.20, quad: 0.05, notes: NOTES.tripoH31Image, checked: '2026-10-24' },
+
   // ── Utility (server-side, no studio picker) ────────────────────────────────
   'elevenlabs-scribe-v2': {
     unit: 'minute', usd: 0.008, length: 'media',
@@ -196,12 +206,12 @@ const P = {
   },
 };
 
-export const UNITS = ['image', 'megapixel', 'second', 'video', 'request', '1k_chars', 'minute'];
+export const UNITS = ['image', 'megapixel', 'second', 'video', 'request', '1k_chars', 'minute', 'model3d'];
 
 export const PRICES = Object.fromEntries(
   Object.entries(P).map(([endpoint, entry]) => {
     const falId = gatewayModels[endpoint]?.fal?.id;
-    return [endpoint, { ...entry, source: falId ? page(falId) : null, checked: CHECKED }];
+    return [endpoint, { ...entry, source: falId ? page(falId) : null, checked: entry.checked || CHECKED }];
   }),
 );
 
@@ -415,6 +425,16 @@ export function estimateCost(endpoint, params = {}, opts = {}) {
       basis = `${text.length} chars × $${price.usd}/1k chars (prorated)`;
       break;
     }
+    case 'model3d': {
+      // Tripo 3D: bare or textured base, + texture quality, detailed geometry, quad.
+      const textured = params.pbr !== false || params.texture !== false;
+      const quality = lower(params.texture_quality ?? 'standard');
+      usd = textured ? price.textured + (price.textureAdd?.[quality] ?? 0) : price.bare;
+      basis = `1 model, ${textured ? `${quality} texture` : 'no texture'} $${round(usd)}`;
+      if (lower(params.geometry_quality) === 'detailed' && price.detailedGeometry) { usd += price.detailedGeometry; notes.push(`detailed geometry +$${price.detailedGeometry}`); }
+      if (params.quad === true && price.quad) { usd += price.quad; notes.push(`quad +$${price.quad}`); }
+      break;
+    }
     case 'video':
     case 'request':
       usd = price.usd;
@@ -481,6 +501,27 @@ export function estimateReplicate(endpoint, params = {}, opts = {}) {
   if (!Object.hasOwn(REPLICATE_PRICES, endpoint)) return { usd: null, basis: 'unknown' };
   const estimate = estimateCost(endpoint, params, { ...opts, priceTable: REPLICATE_PRICES });
   return estimate.usd === null ? estimate : { ...estimate, basis: `Replicate: ${estimate.basis}` };
+}
+
+// ── Tripo (optional primary backend for the 3D models, lib/tripo) ────────────
+// Tripo's own API bills the same credits as fal's Tripo listings, $0.01 each
+// (https://developers.tripo3d.ai/en/pricing, checked 2026-10-24), except that it
+// lists quad mesh as +5 credits on every series (fal: free on P2).
+export const TRIPO_PRICES = Object.fromEntries(
+  ['tripo-p2-text', 'tripo-p2-image', 'tripo-h31-text', 'tripo-h31-image'].map((endpoint) => [endpoint, {
+    ...PRICES[endpoint],
+    quad: 0.05,
+    notes: 'Tripo API: 1 credit = $0.01. P series 100 credits bare / 110 textured; H series text 10 / 20, image 20 / 30; detailed texture +10, 8K +20, detailed geometry +20, quad +5.',
+    source: 'https://developers.tripo3d.ai/en/pricing',
+    checked: '2026-10-24',
+  }]),
+);
+
+/** Prices a 3D request on Tripo's own API (same params as estimateCost). */
+export function estimateTripo(endpoint, params = {}, opts = {}) {
+  if (!Object.hasOwn(TRIPO_PRICES, endpoint)) return { usd: null, basis: 'unknown' };
+  const estimate = estimateCost(endpoint, params, { ...opts, priceTable: TRIPO_PRICES });
+  return estimate.usd === null ? estimate : { ...estimate, basis: `Tripo: ${estimate.basis}` };
 }
 
 // ── BytePlus ModelArk (optional Seedance 2.5 backend, lib/byteplus) ─────────

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { ImageStudio, VideoStudio, ClippingStudio, LipSyncStudio, RecastStudio, CinemaStudio, AudioStudio, MarketingStudio, AiInfluencerStudio, PresetsStudio, StoryboardStudio, BatchStudio, LibraryStudio } from 'studio';
+import { ImageStudio, VideoStudio, ClippingStudio, LipSyncStudio, RecastStudio, CinemaStudio, AudioStudio, MarketingStudio, AiInfluencerStudio, PresetsStudio, StoryboardStudio, BatchStudio, LibraryStudio, ThreeDStudio } from 'studio';
 
 // Vibe Motion, Workflows, Agents, Design Agent and Explore Apps ran on
 // MuAPI's own servers and are not wired to our gateway yet, so they are not mounted.
@@ -144,6 +144,17 @@ const TABS = [
     )
   },
   {
+    id: '3d',
+    label: '3D Studio',
+    icon: (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+        <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+        <line x1="12" y1="22.08" x2="12" y2="12"/>
+      </svg>
+    )
+  },
+  {
     id: 'storyboard',
     label: 'Storyboard',
     icon: (
@@ -204,6 +215,18 @@ const NAVIGATION_CATEGORIES = [
         <path d="M9 18V5l12-2v13"/>
         <circle cx="6" cy="18" r="3"/>
         <circle cx="18" cy="16" r="3"/>
+      </svg>
+    )
+  },
+  {
+    id: '3d',
+    label: '3D',
+    tabIds: ['3d'],
+    icon: (
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+        <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+        <line x1="12" y1="22.08" x2="12" y2="12"/>
       </svg>
     )
   },
@@ -720,6 +743,9 @@ export default function StandaloneShell() {
         </div>
         <div className={activeTab === 'library' ? "h-full w-full" : "hidden"}>
           <LibraryStudio apiKey={apiKey} onGenerationComplete={makeSuccessCallback('library')} onGenerationError={makeErrorCallback('library')} />
+        </div>
+        <div className={activeTab === '3d' ? "h-full w-full" : "hidden"}>
+          <ThreeDStudio apiKey={apiKey} onGenerationComplete={makeSuccessCallback('3d')} onGenerationError={makeErrorCallback('3d')} />
         </div>
         <div className={activeTab === 'presets' ? "h-full w-full" : "hidden"}>
           <PresetsStudio apiKey={apiKey} droppedFiles={droppedFiles} onFilesHandled={handleFilesHandled} onGenerationComplete={makeSuccessCallback('presets')} onGenerationError={makeErrorCallback('presets')} />

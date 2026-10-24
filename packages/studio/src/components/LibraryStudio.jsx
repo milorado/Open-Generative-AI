@@ -14,6 +14,7 @@ import {
   exportHyperframes,
   downloadUrl,
 } from "../library/client.js";
+import ModelViewer from "./ModelViewer.jsx";
 
 // Library Studio: every output of every gateway job, from every studio and
 // device (server-side, app/api/library), with filters, favorites, tags, a
@@ -27,6 +28,7 @@ const KINDS = [
   { id: "image", label: "Images" },
   { id: "video", label: "Videos" },
   { id: "audio", label: "Audio" },
+  { id: "model", label: "3D" },
 ];
 const RENDER_COMMAND = "npx hyperframes render --output final.mp4";
 
@@ -108,6 +110,14 @@ const CloseIcon = () => (
   </svg>
 );
 
+const CubeGlyph = () => (
+  <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+    <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+    <line x1="12" y1="22.08" x2="12" y2="12" />
+  </svg>
+);
+
 const AudioGlyph = () => (
   <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
     <path d="M9 18V5l12-2v13" />
@@ -128,6 +138,13 @@ function Thumb({ item }) {
   if (item.kind === "image") return <img src={item.url} alt={item.title || item.prompt || ""} loading="lazy" onError={() => setBroken(true)} className="w-full h-full object-cover" />;
   if (item.kind === "video")
     return <video src={`${item.url}#t=0.1`} muted playsInline preload="metadata" onError={() => setBroken(true)} className="w-full h-full object-cover" />;
+  if (item.kind === "model")
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-[#22d3ee]/70 bg-gradient-to-br from-[#22d3ee]/[0.06] to-transparent">
+        <CubeGlyph />
+        <span className="text-[10px] text-white/40">3D model</span>
+      </div>
+    );
   return (
     <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[#22d3ee]/70 bg-gradient-to-br from-[#22d3ee]/[0.06] to-transparent">
       <AudioGlyph />
@@ -377,6 +394,11 @@ function Viewer({ item, onClose, onChange, onDeleted, onComplete, onError }) {
               onLoadedMetadata={(e) => setMedia({ duration: e.currentTarget.duration, width: e.currentTarget.videoWidth, height: e.currentTarget.videoHeight })}
               className="max-w-full max-h-[60vh] lg:max-h-[85vh] object-contain"
             />
+          )}
+          {item.kind === "model" && (
+            <div className="w-full h-[60vh] lg:h-[85vh]">
+              <ModelViewer src={item.url} alt={item.title || item.prompt || "3D model"} className="w-full h-full" />
+            </div>
           )}
           {item.kind === "audio" && (
             <div className="w-full p-6 flex flex-col items-center gap-4 text-[#22d3ee]/70">

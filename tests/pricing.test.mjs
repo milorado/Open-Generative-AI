@@ -10,7 +10,7 @@ test('every gateway endpoint has a valid PRICES entry', () => {
     assert.ok(UNITS.includes(p.unit), `${endpoint}: bad unit ${p.unit}`);
     assert.ok(p.usd === null || (typeof p.usd === 'number' && p.usd > 0), `${endpoint}: bad usd`);
     assert.equal(p.source, `https://fal.ai/models/${model.fal.id}`);
-    assert.equal(p.checked, '2026-10-22');
+    assert.equal(p.checked, endpoint.startsWith('tripo-') ? '2026-10-24' : '2026-10-22');
     assert.ok(typeof p.notes === 'string' && p.notes.length > 10, `${endpoint}: notes`);
   }
   for (const endpoint of Object.keys(PRICES)) assert.ok(gatewayModels[endpoint], `stale price ${endpoint}`);

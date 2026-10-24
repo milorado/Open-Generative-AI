@@ -44,7 +44,17 @@ import {
     encodeRequestId as encodeReplicateRequestId,
     decodeRequestId as decodeReplicateRequestId,
 } from '@/lib/replicate/models';
-import { estimateReplicateRequest } from '@/lib/spend/estimate';
+import { estimateReplicateRequest, estimateTripoRequest } from '@/lib/spend/estimate';
+import { createTripoClient, isTripoConfigured, TripoError, isContentPolicy } from '@/lib/tripo/client';
+import {
+    TRIPO_ENDPOINTS,
+    TRIPO_MEDIA_HOSTS,
+    toTripoRequest,
+    toGatewayStatus as toTripoStatus,
+    isTripoRequestId,
+    encodeRequestId as encodeTripoRequestId,
+    decodeRequestId as decodeTripoRequestId,
+} from '@/lib/tripo/models';
 import { getLibrary } from '@/lib/library';
 import { submitWithFallback } from '@/lib/backendFallback';
 
@@ -413,7 +423,66 @@ if (isReplicateConfigured()) {
     }
 }
 
-const BACKENDS = [higgsfieldBackend, bytePlusImageBackend, bytePlusBackend, replicateBackend, falBackend];
+// Tripo's own API (optional: TRIPO_API_KEY) runs the 3D models
+// (lib/tripo/models.js) at the same credit price as fal's Tripo listings; fal
+// is the fallback when Tripo is busy, refuses a submit, or the request can't
+// run there as asked (an image that isn't a public https URL). A content-policy
+// refusal is not retried on fal (same model, same policy). Each task is watched
+// server-side; its model and preview are copied to the library and the credits
+// it actually used are recorded as the billed amount.
+const TRIPO_WATCH_INTERVAL_MS = 5_000;
+const TRIPO_WATCH_FOR_MS = 60 * 60 * 1000;
+
+const tripoBackend = {
+    name: 'tripo',
+    mediaHosts: TRIPO_MEDIA_HOSTS,
+    model(endpoint) {
+        if (!TRIPO_ENDPOINTS.has(endpoint) || !isTripoConfigured()) return null;
+        const model = getGatewayModel(endpoint);
+        return model ? { name: model.name.replace(/\)$/, ', Tripo API)'), kind: 'model' } : null;
+    },
+    accepts: (endpoint, payload) => toTripoRequest(endpoint, payload) !== null,
+    ownsRequestId: isTripoRequestId,
+    endpointOf: (id) => decodeTripoRequestId(id)?.endpoint ?? null,
+    configured: () => isTripoConfigured(),
+    unavailable: () => NextResponse.json({ error: 'TRIPO_API_KEY is not configured on the server' }, { status: 503 }),
+    estimate: (endpoint, payload) => estimateTripoRequest(endpoint, payload),
+    fallbackOnError: (error) => !(error instanceof TripoError && isContentPolicy(error.code)),
+    async submit(endpoint, payload) {
+        const { path, body } = toTripoRequest(endpoint, payload);
+        const taskId = await createTripoClient().createTask(path, body);
+        const requestId = encodeTripoRequestId(endpoint, taskId);
+        watchJob(tripoBackend, requestId, { intervalMs: TRIPO_WATCH_INTERVAL_MS, forMs: TRIPO_WATCH_FOR_MS, kind: 'model' });
+        return { request_id: requestId };
+    },
+    async poll(id) {
+        const decoded = decodeTripoRequestId(id);
+        if (!decoded) return null;
+        try {
+            return toTripoStatus(await createTripoClient().getTask(decoded.taskId));
+        } catch (error) {
+            if (error instanceof TripoError && error.httpStatus === 404) return null;
+            throw error;
+        }
+    },
+    errorResponse(error) {
+        const status = error instanceof TripoError ? error.httpStatus : 500;
+        return NextResponse.json({ error: error?.message || 'Tripo request failed' }, { status });
+    },
+};
+
+// After a restart, pick up Tripo tasks from the last hour.
+if (isTripoConfigured()) {
+    try {
+        for (const job of getLibrary().runningJobs('tripo', Date.now() - TRIPO_WATCH_FOR_MS)) {
+            watchJob(tripoBackend, job.request_id, { startedAt: job.created_at, intervalMs: TRIPO_WATCH_INTERVAL_MS, forMs: TRIPO_WATCH_FOR_MS, kind: 'model' });
+        }
+    } catch (error) {
+        console.warn(`[tripo] could not resume running tasks: ${error.message}`);
+    }
+}
+
+const BACKENDS = [higgsfieldBackend, bytePlusImageBackend, bytePlusBackend, tripoBackend, replicateBackend, falBackend];
 for (const backend of BACKENDS) registerMediaHosts(backend.name, backend.mediaHosts);
 
 // Every backend that can run an endpoint, in preference order (the last is the fallback).

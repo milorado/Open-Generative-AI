@@ -693,9 +693,83 @@ export const utilityModels = [
   },
 ];
 
+// ─── 3D models ───────────────────────────────────────────────────────────────
+// Text or image to a 3D model (GLB). Tripo's own API runs them when
+// TRIPO_API_KEY is set (lib/tripo), with these fal listings as the fallback;
+// both charge the same Tripo credits. P2 makes clean, game-ready topology
+// (quads optional); H3.1 makes more detail for less.
+const TRIPO_COMMON = ['face_limit', 'texture', 'pbr', 'texture_quality', 'auto_size', 'model_seed', 'texture_seed'];
+const threeDInputs = (qualities, extra = {}) => ({
+  texture: { name: 'texture', title: 'Texture', type: 'boolean', default: true },
+  pbr: { name: 'pbr', title: 'PBR materials', type: 'boolean', default: true, description: 'Metallic, roughness and normal maps; turns texture on.' },
+  texture_quality: { name: 'texture_quality', title: 'Texture quality', type: 'string', enum: qualities, default: 'standard' },
+  face_limit: { name: 'face_limit', title: 'Max faces', type: 'int', description: 'Empty = automatic.' },
+  auto_size: { name: 'auto_size', title: 'Real-world size (metres)', type: 'boolean', default: false },
+  ...extra,
+});
+const P2_INPUTS = threeDInputs(['fast', 'standard', 'detailed', 'extreme'], {
+  quad: { name: 'quad', title: 'Quad mesh', type: 'boolean', default: false },
+});
+const H31_INPUTS = threeDInputs(['standard', 'detailed'], {
+  geometry_quality: { name: 'geometry_quality', title: 'Geometry', type: 'string', enum: ['standard', 'detailed'], default: 'standard' },
+});
+
+export const threeDModels = [
+  {
+    id: 'tripo-p2-text',
+    name: 'Tripo P2 (text to 3D)',
+    endpoint: 'tripo-p2-text',
+    family: 'tripo',
+    provider: 'tripo',
+    provider_name: 'Tripo',
+    mode: 'text',
+    description: 'Clean, game-ready topology; optional quad mesh. $1.00 bare, $1.10 textured.',
+    inputs: { prompt, ...P2_INPUTS },
+    fal: { id: 'tripo3d/p2/text-to-3d', fields: ['prompt', 'negative_prompt', 'quad', ...TRIPO_COMMON] },
+  },
+  {
+    id: 'tripo-p2-image',
+    name: 'Tripo P2 (image to 3D)',
+    endpoint: 'tripo-p2-image',
+    family: 'tripo',
+    provider: 'tripo',
+    provider_name: 'Tripo',
+    mode: 'image',
+    hasPrompt: false,
+    description: 'Clean, game-ready topology from one image; optional quad mesh. $1.00 bare, $1.10 textured.',
+    inputs: { ...P2_INPUTS },
+    fal: { id: 'tripo3d/p2/image-to-3d', fields: ['image_url', 'quad', ...TRIPO_COMMON] },
+  },
+  {
+    id: 'tripo-h31-text',
+    name: 'Tripo H3.1 (text to 3D)',
+    endpoint: 'tripo-h31-text',
+    family: 'tripo',
+    provider: 'tripo',
+    provider_name: 'Tripo',
+    mode: 'text',
+    description: 'High-detail model from text. $0.10 bare, $0.20 textured.',
+    inputs: { prompt, ...H31_INPUTS },
+    fal: { id: 'tripo3d/h3.1/text-to-3d', fields: ['prompt', 'negative_prompt', 'geometry_quality', ...TRIPO_COMMON] },
+  },
+  {
+    id: 'tripo-h31-image',
+    name: 'Tripo H3.1 (image to 3D)',
+    endpoint: 'tripo-h31-image',
+    family: 'tripo',
+    provider: 'tripo',
+    provider_name: 'Tripo',
+    mode: 'image',
+    hasPrompt: false,
+    description: 'High-detail model from one image. $0.20 bare, $0.30 textured.',
+    inputs: { ...H31_INPUTS },
+    fal: { id: 'tripo3d/h3.1/image-to-3d', fields: ['image_url', 'geometry_quality', ...TRIPO_COMMON] },
+  },
+];
+
 // Every model the fal gateway may run, keyed by endpoint.
 export const gatewayModels = Object.fromEntries(
-  [...t2iModels, ...i2iModels, ...t2vModels, ...i2vModels, ...referenceModels, ...v2vModels, ...lipsyncModels, ...translateModels, ...recastModels, ...audioModels, ...utilityModels]
+  [...t2iModels, ...i2iModels, ...t2vModels, ...i2vModels, ...referenceModels, ...v2vModels, ...lipsyncModels, ...translateModels, ...recastModels, ...audioModels, ...utilityModels, ...threeDModels]
     .map((m) => [m.endpoint, m]),
 );
 

@@ -1,4 +1,4 @@
-import { getModelById, getVideoModelById, getI2IModelById, getI2VModelById, getV2VModelById, getRecastModelById, getLipSyncModelById, getAudioModelById, translateModels } from './models.js';
+import { getModelById, getVideoModelById, getI2IModelById, getI2VModelById, getV2VModelById, getRecastModelById, getLipSyncModelById, getAudioModelById, translateModels, threeDModels } from './models.js';
 
 // Copies the model's own catalog inputs (voice, captions, language, ...) from
 // params into payload when they are set; the gateway drops anything else.
@@ -117,6 +117,20 @@ export async function generateImage(apiKey, params) {
     }
     if (params.seed && params.seed !== -1) payload.seed = params.seed;
     return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 150);
+}
+
+// Text or image to a 3D model (threeDModels). Resolves with outputs
+// [model file (GLB), preview render]; 3D jobs can take several minutes.
+export async function generate3D(apiKey, params) {
+    const modelInfo = threeDModels.find((m) => m.id === params.model);
+    if (!modelInfo) throw new Error(`Unknown 3D model: ${params.model}`);
+    const payload = withDeclaredInputs({}, modelInfo, params);
+    if (modelInfo.mode === 'image') payload.image_url = params.image_url;
+    else {
+        payload.prompt = params.prompt;
+        if (params.negative_prompt) payload.negative_prompt = params.negative_prompt;
+    }
+    return submitAndPoll(modelInfo.endpoint, payload, apiKey, params.onRequestId, 600);
 }
 
 export async function generateI2I(apiKey, params) {
