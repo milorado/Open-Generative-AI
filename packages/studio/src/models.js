@@ -542,6 +542,17 @@ export const translateModels = [
   },
 ];
 
+// MiniMax H3 reference-to-video on fal: source clips go to reference_video_urls
+// (2–15 s each, 15 s total), images to reference_image_urls. Used by Body Swap
+// and Re-shoot, which build the prompt themselves.
+const H3_REFERENCE = {
+  id: 'minimax/h3/reference-to-video',
+  fields: ['prompt', 'reference_image_urls', 'reference_video_urls', 'duration', 'resolution', 'aspect_ratio'],
+  images: 'reference_image_urls',
+  videos: 'reference_video_urls',
+  defaults: { resolution: '768P', aspect_ratio: 'adaptive' },
+};
+
 // ─── Recast / Body Swap models ───────────────────────────────────────────────
 // Source video (the performance / motion) + character image (the new identity)
 // → a video of the new character performing the source video's motion.
@@ -560,13 +571,7 @@ export const recastModels = [
     hasPrompt: true,
     referenceSwap: true,
     description: 'MiniMax H3 told to replace the person in your video with your character. 768p, 2–15 s source.',
-    fal: {
-      id: 'minimax/h3/reference-to-video',
-      fields: ['prompt', 'reference_image_urls', 'reference_video_urls', 'duration', 'resolution', 'aspect_ratio'],
-      images: 'reference_image_urls',
-      videos: 'reference_video_urls',
-      defaults: { resolution: '768P', aspect_ratio: 'adaptive' },
-    },
+    fal: H3_REFERENCE,
   },
   {
     id: 'kling-v3-pro-motion-control',
@@ -600,6 +605,33 @@ export const recastModels = [
     hasPrompt: false,
     description: 'Replace the character in a video clip with your character image.',
     fal: { id: 'fal-ai/wan/v2.2-14b/animate/replace', fields: ['video_url', 'image_url'] },
+  },
+];
+
+// Re-shoot: the same clip from a new camera position (packages/studio/src/reshoot.js).
+export const reshootModels = [
+  {
+    id: 'minimax-h3-reshoot',
+    name: 'MiniMax H3 Re-shoot',
+    endpoint: 'minimax-h3-reshoot',
+    family: 'minimax',
+    videoField: 'video_url',
+    imageField: 'image_url',
+    hasPrompt: true,
+    description: 'Re-film a 2–15 s clip from a new camera angle. 768p.',
+    fal: H3_REFERENCE,
+  },
+  {
+    // Re-shoot by animating the re-angled first frame, with the clip's action
+    // described in words (no video input, so the angle can't drift back).
+    id: 'minimax-h3-reshoot-i2v',
+    name: 'MiniMax H3 Re-shoot (from frame)',
+    endpoint: 'minimax-h3-reshoot-i2v',
+    family: 'minimax',
+    imageField: 'image_url',
+    hasPrompt: true,
+    description: 'Animate the re-angled first frame with the clip\'s action described in words. 768p.',
+    fal: { id: 'minimax/h3/image-to-video', fields: ['prompt', 'image_url', 'duration', 'resolution'], defaults: { resolution: '768P' } },
   },
 ];
 
@@ -863,7 +895,7 @@ export const threeDToolModels = [
 
 // Every model the fal gateway may run, keyed by endpoint.
 export const gatewayModels = Object.fromEntries(
-  [...t2iModels, ...i2iModels, ...t2vModels, ...i2vModels, ...referenceModels, ...v2vModels, ...lipsyncModels, ...translateModels, ...recastModels, ...audioModels, ...utilityModels, ...threeDModels, ...threeDToolModels]
+  [...t2iModels, ...i2iModels, ...t2vModels, ...i2vModels, ...referenceModels, ...v2vModels, ...lipsyncModels, ...translateModels, ...recastModels, ...reshootModels, ...audioModels, ...utilityModels, ...threeDModels, ...threeDToolModels]
     .map((m) => [m.endpoint, m]),
 );
 

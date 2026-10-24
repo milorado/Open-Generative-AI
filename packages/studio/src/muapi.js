@@ -338,6 +338,19 @@ export async function processRecast(apiKey, params) {
     return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900, params.idempotencyKey);
 }
 
+// Re-shoot (reshoot.js). Match motion (minimax-h3-reshoot): Video 1 = the
+// source, Image 1 = the re-angled first frame (optional). From frame
+// (minimax-h3-reshoot-i2v): the re-angled frame only. The caller builds the
+// prompt; the duration follows the source.
+export async function reshootVideo(apiKey, params) {
+    const model = params.model || 'minimax-h3-reshoot';
+    const payload = { prompt: params.prompt, duration: referenceSwapDuration(params.source_seconds) };
+    if (model !== 'minimax-h3-reshoot-i2v') payload.video_url = params.video_url;
+    if (params.image_url) payload.image_url = params.image_url;
+    if (params.resolution) payload.resolution = params.resolution;
+    return submitAndPoll(model, payload, apiKey, params.onRequestId, 900, params.idempotencyKey);
+}
+
 export async function processLipSync(apiKey, params) {
     const modelInfo = getLipSyncModelById(params.model);
     const endpoint = modelInfo?.endpoint || params.model;

@@ -5,15 +5,19 @@ import { SourceError } from '@/lib/clipping/source';
 import { FalCallError } from '@/lib/clipping/fal';
 import { probeVideo, videoFrame, trimVideo, fitVideo, remuxAudio } from '@/lib/media/tools';
 import { getLibrary, jobPolled } from '@/lib/library';
+import { describeAction } from '@/lib/media/describe';
+import { AnthropicError } from '@/lib/anthropic';
 
 // Video tools for the studios (lib/media/tools.js). Free: ffmpeg on this server
-// plus fal storage uploads; nothing is sent to a paid model.
+// plus fal storage uploads; nothing is sent to a paid model, except `describe`,
+// which shows Claude a few frames (about a cent, ANTHROPIC_API_KEY).
 //   POST { op: 'probe', url }                         -> { duration, width, height, hasAudio }
 //   POST { op: 'frame', url, at? }                    -> { url, width, height }   (PNG on fal storage)
 //   POST { op: 'trim',  url, start, end }             -> { url, duration, width, height }
 //   POST { op: 'fit',   url, width, height, mode?, label? } -> { url, width, height, request_id }
 //   POST { op: 'remux', url, audioFrom, label? }      -> { url, duration, width, height, request_id }
 //        (url's picture with audioFrom's sound: "keep the original audio")
+//   POST { op: 'describe', url }                      -> { action }  (what happens in the clip, in words)
 // fit and remux results are finished deliverables, so they are also recorded
 // in the Library (a $0 job) and copied there; frames and trims are intermediate.
 // URLs must be public https; two jobs run at a time, a few more wait.
@@ -22,7 +26,7 @@ export const runtime = 'nodejs';
 export const maxDuration = 300;
 
 const slot = createSlot({ concurrency: 2, maxWaiting: 6 });
-const OPS = new Set(['probe', 'frame', 'trim', 'fit', 'remux']);
+const OPS = new Set(['probe', 'frame', 'trim', 'fit', 'remux', 'describe']);
 const RECORDED = {
     fit: { endpoint: 'tool-fit-to-source', name: 'Fit to source' },
     remux: { endpoint: 'tool-keep-audio', name: 'Original audio' },
@@ -64,6 +68,10 @@ export async function POST(request) {
         return NextResponse.json({ error: 'audioFrom must be a public https link' }, { status: 400 });
     }
 
+    if (op === 'describe' && !process.env.ANTHROPIC_API_KEY) {
+        return NextResponse.json({ error: 'ANTHROPIC_API_KEY is not configured on the server' }, { status: 503 });
+    }
+
     const acquiring = slot.acquire();
     if (!acquiring) return NextResponse.json({ error: 'Video tools are busy; try again shortly' }, { status: 429, headers: { 'retry-after': '15' } });
     const release = await acquiring;
@@ -71,6 +79,7 @@ export async function POST(request) {
         if (op === 'probe') return NextResponse.json(await probeVideo(url));
         if (op === 'frame') return NextResponse.json(await videoFrame(url, { at: body.at }));
         if (op === 'trim') return NextResponse.json(await trimVideo(url, { start: body.start, end: body.end }));
+        if (op === 'describe') return NextResponse.json(await describeAction(url, { apiKey: process.env.ANTHROPIC_API_KEY }));
         const result = op === 'remux'
             ? await remuxAudio(url, { audioFrom: body.audioFrom })
             : await fitVideo(url, { width: body.width, height: body.height, mode: body.mode === 'contain' ? 'contain' : 'cover' });
@@ -78,6 +87,7 @@ export async function POST(request) {
     } catch (error) {
         if (error instanceof SourceError) return NextResponse.json({ error: error.message }, { status: error.status || 400 });
         if (error instanceof FalCallError) return NextResponse.json({ error: error.message }, { status: error.status || 502 });
+        if (error instanceof AnthropicError) return NextResponse.json({ error: error.message }, { status: error.status || 502 });
         if (/ffmpeg is not installed|ffprobe is not installed|ENOENT/.test(error?.message || '')) {
             return NextResponse.json({ error: 'ffmpeg is not installed on the server' }, { status: 503 });
         }

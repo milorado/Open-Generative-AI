@@ -46,19 +46,79 @@ Fixed along the way:
 
 We cancel on request rather than when the user leaves. A job that has started is paid for either way, so it is better to finish it and resume than to throw it away.
 
+## Built (Re-shoot, 24 October 2026)
+
+A new **Re-shoot** tab (Video group) films a 2–15 s clip again from a new camera
+angle. Code: `packages/studio/src/reshoot.js` and `ReshootStudio.jsx`. The steps:
+
+1. **Pick an angle.** There are 11 presets: low, high, overhead, orbit left/right 30°,
+   side profile, reverse, closer, wider, over the shoulder, dutch tilt. Optional
+   direction text is appended as "Also: …".
+2. **Re-angle the first frame (the anchor, on by default).** Nano Banana 2.1 edit
+   re-draws the clip's first frame from the new angle (`reangleFramePrompt`), about
+   $0.04. If it fails, the re-shoot goes ahead without it.
+3. **Re-film with MiniMax H3.** The model is `minimax-h3-reshoot`, the same fal
+   endpoint as the H3 swap. The source is Video 1 and the re-angled frame is Image 1.
+   `reshootPrompt` keeps every action and its timing and changes only the camera.
+   The output length follows the source (5–15 s), at $0.06/s at 768p.
+4. **Finish the result.** It gets the same tools as Body Swap: Compare, Anchor
+   preview, Original audio, Match source shape, Upscale. Results can also go to
+   Body Swap ("Swap a character") or come back to Re-shoot ("Re-shoot again").
+   Body Swap results have a "Re-shoot" button.
+
+The run is saved and resumable, idempotent and cancellable while queued, like
+Body Swap's. The price on the button includes the anchor. The Director has a
+Re-shoot profile, so a prompt it writes only adds to the built-in instruction.
+
+**Live tests, 24 October 2026.** All use the 5 s CPR clip (1920×1080, no audio),
+the Low angle preset and the same re-angled first frame, at 768p.
+- **First try (reference mode, first prompt).** $0.034 anchor + $0.30. The
+  anchor was a convincing low angle, but H3 reproduced the source's camera
+  almost exactly.
+- **Fix (a): reference mode with a "motion reference only" prompt.** $0.30.
+  Still copied the source's camera. H3's reference-to-video holds on to Video 1's
+  viewpoint whatever the prompt says.
+- **Fix (b): image-to-video from the anchor with the action in words.** $0.30.
+  It held a real low angle for the whole shot, starting on the anchor and pushing
+  in on the compressions with the patient on the floor. The downsides: the patient
+  changed (grey shirt instead of a bare-chested manikin), and the push-in cropped
+  the rescuer's head. The prompt now asks for a steady camera with the people fully
+  in frame.
+
+**Decision.** Fix (b) is the default mode, "New angle"
+(`minimax-h3-reshoot-i2v`, fal `minimax/h3/image-to-video`). Reference mode stays
+as "Match motion", with fix (a)'s prompt, for when copying the motion exactly
+matters more than the angle.
+
+**"New angle" needs the action in words.** The new `describe` op in
+`/api/tools/video` shows Claude 8 frames at medium effort, about a cent per clip
+(`lib/media/describe.js`). It runs once when a clip is loaded in New angle mode,
+and the result fills an editable "What happens" box before anything is paid for.
+On this clip, the first low-effort, 6-frame version misread the CPR as a back
+massage; the tuned version reads it correctly ("lying on their back… gives CPR
+chest compressions"). Frames this ambiguous are why the box is editable. 
+
+**End-to-end run of New angle in the studio.** The steps: the description
+(Claude, about a cent) → a new low-angle anchor ($0.034, 18 s) → H3 image-to-video
+($0.30, 64 s). The output is 1344×768, 5.2 s, with generated audio.
+- The camera stayed low and steady for the whole shot, with no push-in this time.
+- The rescuer kneels over a bare-chested patient lying on their back, arms out,
+  and gives steady compressions. This matches the description, and it is closer
+  to the source than fix (b)'s grey-shirted patient.
+- Weak spot: from this low angle the rescuer's head is cut off at the top of the
+  frame for most of the clip, even though the prompt asks to keep people fully in
+  frame. Use "Wider", or add "keep his face in frame" in the direction box, when
+  faces matter.
+
 ## Next, in order
 
 1. **Price labels in the other studios (S).** Image, Lip Sync, Audio and 3D still show
    no price (Cinema already does). Use the same `costRange` helper.
 2. **Resume for the other multi-step flows (S–M).** Cinema takes and the 3D
    rig → animate → export chain, using the same saved-run helpers.
-3. **Re-shoot (M first, L full).**
-   - M: pick a new camera angle for the first frame with an image edit ("same
-     scene, camera 30° to the left, low angle"), then animate it with Kling or
-     Seedance using the source motion as reference.
-   - L: Comfy's true version estimates depth (MoGe), warps the frame in WebGL for a
-     preview, then runs a view-change model. Worth it only if an open view-change
-     video model we can license appears.
+3. **Re-shoot, full version (L).** Comfy's adds a depth-based preview (MoGe +
+   WebGL warp) and a camera-angle LoRA for H3. fal's hosted H3 takes no LoRA, so
+   only the preview is open to us; build it if the word-based angles prove too vague.
 4. **Mask-limited swap (L, low priority).** Swap one person in a group shot: use
    SAM masks from fal, swap inside the mask only, then composite. Kling and Wan
    already swap the main subject well enough for single-person clips.

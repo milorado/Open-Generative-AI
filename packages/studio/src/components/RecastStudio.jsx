@@ -1154,6 +1154,14 @@ export default function RecastStudio({
                     >
                       Upscale
                     </button>
+                    <button
+                      type="button"
+                      title="Film this result again from another camera angle"
+                      onClick={(e) => { e.stopPropagation(); sendToStudio("reshoot", { videoUrl: entry.url, name: "Body swap result" }); }}
+                      className="px-2 py-0.5 bg-white/5 hover:bg-primary/20 hover:text-primary rounded text-[10px] font-medium text-white/70 border border-white/10"
+                    >
+                      Re-shoot
+                    </button>
                   </div>
                 </div>
               </div>

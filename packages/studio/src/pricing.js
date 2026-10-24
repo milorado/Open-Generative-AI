@@ -50,6 +50,14 @@ const NOTES = {
   tripoH31Image: 'Your request will cost $0.20 (without textures), $0.30 (with standard textures), or $0.40 (with HD textures), plus an additional $0.20 for detailed geometry and $0.05 for quad mesh if selected. (Checked 2026-10-24.)',
 };
 
+// MiniMax H3 reference-to-video (Body Swap's H3 swap and Re-shoot).
+const H3_REFERENCE_PRICE = {
+  unit: 'second', usd: 0.06, byResolution: { '480p': 0.05, '768p': 0.06, '2k': 0.13, '4k': 0.16 }, defaultResolution: '768p',
+  length: 'param', defaultSeconds: 5, maxSeconds: 15,
+  notes: 'Video costs $0.05 per second at 480p, $0.06 per second at 768p, $0.13 per second at 2K and $0.16 per second at 4K; the first 5 reference images are free and each additional image costs $0.08. (Checked 2026-10-24. Billed on the output duration, 5–15 s, which we set from the source length; maxSeconds is the 15 s reference-video limit. We send at most one image.)',
+  checked: '2026-10-24',
+};
+
 const P = {
   // ── Text-to-image ────────────────────────────────────────────────────────
   'nano-banana-pro': { unit: 'image', usd: 0.15, byResolution: { '1k': 0.15, '2k': 0.15, '4k': 0.30 }, notes: NOTES.nanoPro },
@@ -178,12 +186,9 @@ const P = {
     unit: 'second', usd: 0.126, length: 'media', maxSeconds: 10, maxSecondsVideoOrientation: 30,
     notes: 'Your request will cost $0.126 per second. (Reference video max 10 s with character_orientation "image" (our default), 30 s with "video".)',
   },
-  'minimax-h3-swap': {
-    unit: 'second', usd: 0.06, byResolution: { '480p': 0.05, '768p': 0.06, '2k': 0.13, '4k': 0.16 }, defaultResolution: '768p',
-    length: 'param', defaultSeconds: 5, maxSeconds: 15,
-    notes: 'Video costs $0.05 per second at 480p, $0.06 per second at 768p, $0.13 per second at 2K and $0.16 per second at 4K; the first 5 reference images are free and each additional image costs $0.08. (Checked 2026-10-24. Billed on the output duration, 5–15 s, which we set from the source length; maxSeconds is the 15 s reference-video limit. We send one image.)',
-    checked: '2026-10-24',
-  },
+  'minimax-h3-swap': H3_REFERENCE_PRICE,
+  'minimax-h3-reshoot': H3_REFERENCE_PRICE,
+  'minimax-h3-reshoot-i2v': H3_REFERENCE_PRICE,
   'wan-2.2-animate-replace': {
     unit: 'second', usd: 0.04, byResolution: { '480p': 0.04, '580p': 0.06, '720p': 0.08 }, defaultResolution: '480p', framesPerBilledSecond: 16, defaultFps: 60,
     length: 'media',

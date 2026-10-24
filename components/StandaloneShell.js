@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { ImageStudio, VideoStudio, ClippingStudio, LipSyncStudio, RecastStudio, CinemaStudio, AudioStudio, MarketingStudio, AiInfluencerStudio, PresetsStudio, StoryboardStudio, BatchStudio, LibraryStudio, ThreeDStudio, useHandoffNavigation } from 'studio';
+import { ImageStudio, VideoStudio, ClippingStudio, LipSyncStudio, RecastStudio, CinemaStudio, AudioStudio, MarketingStudio, AiInfluencerStudio, PresetsStudio, StoryboardStudio, BatchStudio, LibraryStudio, ThreeDStudio, ReshootStudio, useHandoffNavigation } from 'studio';
 
 // Vibe Motion, Workflows, Agents, Design Agent and Explore Apps ran on
 // MuAPI's own servers and are not wired to our gateway yet, so they are not mounted.
@@ -80,6 +80,18 @@ const TABS = [
         <circle cx="8.5" cy="7" r="4"/>
         <polyline points="17 11 19 13 23 9"/>
         <path d="M23 13v-2"/>
+      </svg>
+    )
+  },
+  {
+    id: 'reshoot',
+    label: 'Re-shoot',
+    icon: (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M23 7l-7 5 7 5V7z"/>
+        <rect x="1" y="5" width="15" height="14" rx="2"/>
+        <path d="M5 12a3.5 3.5 0 0 1 6-2.5"/>
+        <polyline points="11 7 11 9.5 8.5 9.5"/>
       </svg>
     )
   },
@@ -197,7 +209,7 @@ const NAVIGATION_CATEGORIES = [
   {
     id: 'video',
     label: 'Video',
-    tabIds: ['video', 'clipping', 'lipsync', 'body-swap', 'marketing'],
+    tabIds: ['video', 'clipping', 'lipsync', 'body-swap', 'reshoot', 'marketing'],
     icon: (
       <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="2" y="4" width="15" height="16" rx="2"/>
@@ -748,6 +760,9 @@ export default function StandaloneShell() {
         </div>
         <div className={activeTab === 'library' ? "h-full w-full" : "hidden"}>
           <LibraryStudio apiKey={apiKey} onGenerationComplete={makeSuccessCallback('library')} onGenerationError={makeErrorCallback('library')} />
+        </div>
+        <div className={activeTab === 'reshoot' ? "h-full w-full" : "hidden"}>
+          <ReshootStudio apiKey={apiKey} onGenerationComplete={makeSuccessCallback('reshoot')} onGenerationError={makeErrorCallback('reshoot')} />
         </div>
         <div className={activeTab === '3d' ? "h-full w-full" : "hidden"}>
           <ThreeDStudio apiKey={apiKey} onGenerationComplete={makeSuccessCallback('3d')} onGenerationError={makeErrorCallback('3d')} />

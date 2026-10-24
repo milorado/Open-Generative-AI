@@ -88,3 +88,70 @@ test('MiniMax H3 reference swap: lists, prompt, duration and price', async () =>
   assert.equal(estimateCost('minimax-h3-swap', { duration: 5 }).usd, 0.3, '768p: $0.06/s');
   assert.equal(estimateCost('minimax-h3-swap', { duration: 10, resolution: '2K' }).usd, 1.3);
 });
+
+test('Re-shoot: angle presets, prompts, H3 request and price', async () => {
+  const { ANGLE_PRESETS, DEFAULT_ANGLE, RESHOOT_MODEL, anglePreset, reangleFramePrompt, reshootPrompt } = await import('../packages/studio/src/reshoot.js');
+  const { toFalInput, getGatewayModel } = await import('../lib/falGateway.js');
+  const { estimateCost, costRange } = await import('../packages/studio/src/pricing.js');
+  const { kindForEndpoint } = await import('../lib/library/kinds.js');
+
+  const ids = ANGLE_PRESETS.map((p) => p.id);
+  assert.equal(new Set(ids).size, ids.length, 'unique preset ids');
+  assert.ok(ids.includes(DEFAULT_ANGLE));
+  assert.equal(anglePreset('nope').id, DEFAULT_ANGLE, 'unknown ids fall back to the default');
+
+  const frame = reangleFramePrompt('low', 'keep the defibrillator visible');
+  assert.match(frame, /low angle.*Same people.*Also: keep the defibrillator visible$/s);
+  const shot = reshootPrompt('reverse');
+  assert.match(shot, /^Video 1 is a motion reference only/);
+  assert.match(shot, /Image 1 shows it: the reverse angle.*Start exactly on Image 1/s);
+  assert.doesNotMatch(reshootPrompt('reverse', '', { hasAnchor: false }), /Image 1/, 'no anchor, no Image 1');
+
+  const model = getGatewayModel(RESHOOT_MODEL);
+  assert.equal(model.fal.id, 'minimax/h3/reference-to-video');
+  const input = toFalInput(model, { prompt: shot, video_url: 'https://a/v.mp4', image_url: 'https://a/f.png', duration: 6 });
+  assert.deepEqual(input.reference_video_urls, ['https://a/v.mp4']);
+  assert.deepEqual(input.reference_image_urls, ['https://a/f.png']);
+  assert.equal(input.duration, 6);
+  assert.equal(input.resolution, '768P');
+  const noAnchor = toFalInput(model, { prompt: shot, video_url: 'https://a/v.mp4', duration: 5 });
+  assert.equal(noAnchor.reference_image_urls, undefined);
+
+  assert.equal(estimateCost(RESHOOT_MODEL, { duration: 5 }).usd, 0.3);
+  assert.deepEqual(costRange(RESHOOT_MODEL, { duration: 5 }), { low: 0.3, high: 0.3, capped: false });
+  assert.equal(kindForEndpoint(RESHOOT_MODEL), 'video');
+});
+
+test('Re-shoot modes: New angle animates the anchor with the described action', async () => {
+  const { RESHOOT_MODES, DEFAULT_MODE, RESHOOT_FRAME_MODEL, reshootMode, reshootFromFramePrompt } = await import('../packages/studio/src/reshoot.js');
+  const { toFalInput, getGatewayModel } = await import('../lib/falGateway.js');
+  const { estimateCost } = await import('../packages/studio/src/pricing.js');
+
+  assert.equal(DEFAULT_MODE, 'frame', 'New angle is the default (it held the angle in testing)');
+  assert.equal(reshootMode('frame').model, RESHOOT_FRAME_MODEL);
+  assert.equal(reshootMode('nope').id, RESHOOT_MODES[0].id);
+
+  const prompt = reshootFromFramePrompt('low', 'A man gives chest compressions.', 'keep his face visible');
+  assert.match(prompt, /^A man gives chest compressions\. The camera stays where this first frame shows it, a low angle.*Also: keep his face visible$/s);
+
+  const model = getGatewayModel(RESHOOT_FRAME_MODEL);
+  assert.equal(model.fal.id, 'minimax/h3/image-to-video');
+  assert.deepEqual(toFalInput(model, { prompt, image_url: 'https://a/f.png', duration: 5, video_url: 'https://a/v.mp4' }), {
+    resolution: '768P', prompt, image_url: 'https://a/f.png', duration: 5,
+  }, 'no video goes to image-to-video');
+  assert.equal(estimateCost(RESHOOT_FRAME_MODEL, { duration: 5 }).usd, 0.3);
+});
+
+test('clip describer: request carries the frames, reply becomes one paragraph', async () => {
+  const { buildActionRequest, parseActionReply, ACTION_SYSTEM } = await import('../lib/media/describe.js');
+  const frames = [0, 1, 2].map((index) => ({ index, label: `f${index}`, media_type: 'image/jpeg', data: 'AAAA' }));
+  const { body } = buildActionRequest(frames, { duration: 5.04 });
+  assert.equal(body.system, ACTION_SYSTEM);
+  assert.match(ACTION_SYSTEM, /Never mention the camera/);
+  const content = body.messages[0].content;
+  assert.equal(content.filter((c) => c.type === 'image').length, 3);
+  assert.match(content[0].text, /3 frames from one 5 s clip/);
+  assert.equal(parseActionReply({ content: [{ type: 'text', text: '  A man\n kneels.  ' }] }), 'A man kneels.');
+  assert.throws(() => parseActionReply({ stop_reason: 'refusal', content: [] }), /declined/);
+  assert.throws(() => parseActionReply({ content: [] }), /no description/);
+});
