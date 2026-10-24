@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { generateImage, uploadFile } from "../muapi.js";
+import { generateImage, uploadFile, resumeRequest } from "../muapi.js";
+import { useLeaveGuard, newIdempotencyKey, savePendingRun, loadPendingRun, clearPendingRun } from "../runGuard.js";
 import {
   PromptAspectRatioIcon,
   PromptAction,
@@ -497,6 +498,10 @@ export default function CinemaStudio({
   historyItems,
 }) {
   const PERSIST_KEY = "hg_cinema_studio_persistent";
+  // The shot in flight: its frozen settings and, per take, an idempotency key,
+  // the request id once accepted and the finished entry. A reload picks the
+  // takes up again instead of losing (or paying twice for) them.
+  const SHOT_KEY = "hg_cinema_pending_shot_v1";
 
   // ── Settings state ──
   const DEFAULT_SETTINGS = {
@@ -633,18 +638,23 @@ export default function CinemaStudio({
   });
 
   // ── Generate ──
-  // One take: an image request with the shot's frozen settings. Returns a
-  // history entry; a failure comes back as an entry too, so it can be retried.
-  const runTake = useCallback(async (shot, take) => {
+  // One take: an image request with the shot's frozen settings (or, after a
+  // reload, the request it already sent). Returns a history entry; a failure
+  // comes back as an entry too, so it can be retried.
+  const runTake = useCallback(async (shot, take, slot = {}) => {
     const at = Date.now() + TAKE_LETTERS.indexOf(take);
     try {
-      const res = await generateImage(apiKey, {
-        model: shot.endpoint,
-        prompt: shot.finalPrompt,
-        aspect_ratio: shot.aspect,
-        ...(shot.resolution ? { resolution: shot.resolution } : {}),
-        images_list: shot.reference ? [shot.reference] : [],
-      });
+      const res = slot.requestId
+        ? await resumeRequest(slot.requestId, 150)
+        : await generateImage(apiKey, {
+          model: shot.endpoint,
+          prompt: shot.finalPrompt,
+          aspect_ratio: shot.aspect,
+          ...(shot.resolution ? { resolution: shot.resolution } : {}),
+          images_list: shot.reference ? [shot.reference] : [],
+          idempotencyKey: slot.key,
+          onRequestId: slot.onRequestId,
+        });
       if (!res?.url) throw new Error("No image returned");
       return { url: res.url, timestamp: at, shotId: shot.id, take, settings: shot.settings };
     } catch (e) {
@@ -666,6 +676,47 @@ export default function CinemaStudio({
       else onGenerationComplete?.({ url: e.url, model: e.settings?.endpoint, prompt: e.settings?.prompt, type: "cinema" });
     }
   }, [historyItems, onGenerationComplete, onGenerationError]);
+
+  // Runs every unfinished take of a saved shot, saving each request id and
+  // result as it lands, then records them all and forgets the shot.
+  const runShot = useCallback(async (pending) => {
+    const letters = TAKE_LETTERS.filter((t) => pending.takes?.[t]);
+    const save = () => savePendingRun(SHOT_KEY, { takes: pending.takes });
+    const entries = await Promise.all(letters.map(async (take) => {
+      const slot = pending.takes[take];
+      if (slot.entry) return slot.entry;
+      const entry = await runTake(pending.shot, take, {
+        key: slot.key,
+        requestId: slot.requestId,
+        onRequestId: (id) => { slot.requestId = id; save(); },
+      });
+      slot.entry = entry;
+      save();
+      return entry;
+    }));
+    clearPendingRun(SHOT_KEY);
+    recordTakes(entries);
+  }, [runTake, recordTakes]);
+
+  useLeaveGuard(isGenerating);
+
+  // A shot cut short by a reload: finish its takes (sent ones are polled again,
+  // unsent ones re-sent with the same idempotency key, so none is paid twice).
+  const [resuming, setResuming] = useState(false);
+  const checkedPendingShot = useRef(false);
+  useEffect(() => {
+    if (checkedPendingShot.current) return; // once, even under StrictMode's double effects
+    checkedPendingShot.current = true;
+    const pending = loadPendingRun(SHOT_KEY);
+    if (!pending?.shot || !pending.takes) return;
+    setResuming(true);
+    setIsGenerating(true);
+    runShot(pending).finally(() => {
+      setIsGenerating(false);
+      setResuming(false);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleGenerate = useCallback(async () => {
     const basePrompt = settings.prompt.trim();
@@ -692,12 +743,19 @@ export default function CinemaStudio({
         look: settings.look,
       },
     };
+    const pending = {
+      startedAt: Date.now(),
+      shot,
+      takes: Object.fromEntries(TAKE_LETTERS.slice(0, takes).map((take) => [take, { key: newIdempotencyKey() }])),
+    };
+    clearPendingRun(SHOT_KEY);
+    savePendingRun(SHOT_KEY, pending);
     try {
-      recordTakes(await Promise.all(TAKE_LETTERS.slice(0, takes).map((take) => runTake(shot, take))));
+      await runShot(pending);
     } finally {
       setIsGenerating(false);
     }
-  }, [settings, resolution, isGenerating, takes, shotEndpoint, effectiveAspect, supportsResolution, usesReference, uploadedImage, runTake, recordTakes]);
+  }, [settings, resolution, isGenerating, takes, shotEndpoint, effectiveAspect, supportsResolution, usesReference, uploadedImage, runShot]);
 
   const retryTake = useCallback(async (entry) => {
     if (!entry?.shot || isGenerating) return;
@@ -1199,7 +1257,7 @@ export default function CinemaStudio({
               {isGenerating ? (
                 <>
                   <span className="animate-spin inline-block text-black">◌</span>
-                  <span>Shooting{takes > 1 ? ` ${takes} takes` : ""}…</span>
+                  <span>{resuming ? "Picking up takes from before the reload…" : `Shooting${takes > 1 ? ` ${takes} takes` : ""}…`}</span>
                 </>
               ) : (
                 <>

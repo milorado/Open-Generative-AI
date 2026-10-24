@@ -135,14 +135,25 @@ and reuse the resume code that was tested earlier.
 
 ## Next, in order
 
-1. **Price labels in the other studios (S).** Image, Lip Sync, Audio and 3D still show
-   no price (Cinema already does). Use the same `costRange` helper.
-2. **Resume for the other multi-step flows (S–M).** Cinema takes and the 3D
-   rig → animate → export chain, using the same saved-run helpers.
-3. **Re-shoot, full version (L).** Comfy's adds a depth-based preview (MoGe +
+Done 24 October 2026:
+- **Price labels everywhere.** Image Studio shows one image × the batch across
+  backends. Lip Sync shows the price for the audio's measured length, or the
+  per-second rate until there is audio. Audio prices its form fields. 3D already
+  showed prices on Generate, Rig, Animate and Export.
+- **Resume for Cinema takes.** A shot saves each take's idempotency key, request
+  id and result as they land. After a reload, sent takes are polled again and
+  unsent ones are re-sent with the same key, so none is paid twice. Checked live
+  with a finished request: the take came back once.
+- **The 3D chain** already picked up running jobs after a reload. The fix: its
+  Library lookup scanned only the 24 newest items, so older jobs hung at "Saving"
+  and fell back to Tripo's link, which the viewer can't load. The Library list now
+  filters by `requestId`, and resumed models load from their local copy. Checked
+  live.
+
+1. **Re-shoot, full version (L).** Comfy's adds a depth-based preview (MoGe +
    WebGL warp) and a camera-angle LoRA for H3. fal's hosted H3 takes no LoRA, so
    only the preview is open to us; build it if the word-based angles prove too vague.
-4. **Mask-limited swap (L, low priority).** Swap one person in a group shot: use
+2. **Mask-limited swap (L, low priority).** Swap one person in a group shot: use
    SAM masks from fal, swap inside the mask only, then composite. Kling and Wan
    already swap the main subject well enough for single-person clips.
 

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { generateImage, generateI2I, uploadFile } from "../muapi.js";
+import { costRange, scaleRange, formatCostRange } from "../pricing.js";
 import DrawModal from "./DrawModal.jsx";
 import ProviderBadge from "./ProviderBadge.jsx";
 import {
@@ -1094,6 +1095,14 @@ export default function ImageStudio({
     setMaxImages(1);
   };
 
+  // Price on the button: one image across the backends that can run it, times
+  // the batch (model ids are the gateway endpoints).
+  const costLabel = formatCostRange(scaleRange(costRange(selectedModelId, {
+    aspect_ratio: selectedAr,
+    ...(currentQualityField && selectedQuality ? { [currentQualityField]: selectedQuality } : {}),
+    ...(imageMode ? { images_list: uploadedImageUrls } : {}),
+  }), batchSize));
+
   // ── Generation ───────────────────────────────────────────────────────────
   const handleGenerate = async () => {
     if (generating) return;
@@ -1565,9 +1574,10 @@ export default function ImageStudio({
               ) : generateError ? (
                 `Error: ${generateError}`
               ) : (
-                <>
+                <span className="flex flex-col items-center leading-tight">
                   <span>Generate ✦ {batchSize}</span>
-                </>
+                  {costLabel && <span className="text-[11px] font-medium opacity-70 whitespace-nowrap">{costLabel}</span>}
+                </span>
               )}
             </PromptAction>
           </PromptFooter>

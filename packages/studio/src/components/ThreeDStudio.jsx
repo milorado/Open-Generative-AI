@@ -50,7 +50,7 @@ function loadJobs() {
 async function localCopies(requestId, { tries = 30, waitMs = 2000 } = {}) {
   for (let i = 0; i < tries; i++) {
     try {
-      const { items = [] } = await listLibrary({ limit: 24 });
+      const { items = [] } = await listLibrary({ requestId, limit: 10 });
       const mine = items.filter((it) => it.requestId === requestId);
       const model = mine.find((it) => it.kind === "model");
       if (model?.localUrl) return { model: model.localUrl, preview: mine.find((it) => it.kind === "image")?.localUrl || null };

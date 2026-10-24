@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { generateAudio, uploadFile } from "../muapi.js";
+import { useLeaveGuard } from "../runGuard.js";
+import { costRange, formatCostRange } from "../pricing.js";
 import { audioModels, getAudioModelById } from "../models.js";
 
 // ---------------------------------------------------------------------------
@@ -619,6 +621,10 @@ export default function AudioStudio({
     setView("result");
   };
 
+  // Price on the button, from the form's own fields (text length, duration…).
+  const costLabel = formatCostRange(costRange(selectedModel?.endpoint || selectedModelId, params));
+  useLeaveGuard(isGenerating);
+
   const handleGenerate = async () => {
     if (!selectedModel) return;
 
@@ -967,7 +973,7 @@ export default function AudioStudio({
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
                   <path d="M5 3l14 9-14 9V3z" />
                 </svg>
-                <span>Generate Track</span>
+                <span>Generate Track{costLabel ? ` · ${costLabel}` : ""}</span>
               </>
             )}
           </button>

@@ -30,7 +30,7 @@ const json = async (url, options) => (await request(url, options)).json();
 
 /**
  * List library items.
- * @param {{ kind?, model?, q?, tag?, favorite?, from?, to?, limit?, offset?, facets? }} filters
+ * @param {{ kind?, model?, requestId?, q?, tag?, favorite?, from?, to?, limit?, offset?, facets? }} filters
  */
 export function listLibrary(filters = {}) {
     const params = new URLSearchParams();

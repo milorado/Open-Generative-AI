@@ -657,11 +657,27 @@ export function costRange(endpoint, params = {}, opts = {}) {
   return { low: Math.min(...usds), high: Math.max(...usds), capped };
 }
 
+/** A range for n identical requests (Image Studio's batch, Cinema's takes). */
+export function scaleRange(range, n = 1) {
+  if (!range) return null;
+  const k = Math.max(1, Number(n) || 1);
+  return { low: round(range.low * k), high: round(range.high * k), capped: range.capped };
+}
+
 /** Sum of ranges (e.g. an anchor image plus the swap); null parts are skipped. */
 export function addRanges(...ranges) {
   const known = ranges.filter(Boolean);
   if (!known.length) return null;
   return known.reduce((a, b) => ({ low: round(a.low + b.low), high: round(a.high + b.high), capped: a.capped || b.capped }));
+}
+
+/** "$0.13/s" or "$8/min" for a length-billed endpoint (fal's rate), else "". */
+export function unitPriceLabel(endpoint) {
+  const price = Object.hasOwn(PRICES, endpoint) ? PRICES[endpoint] : null;
+  if (!price || !Number.isFinite(price.usd)) return '';
+  if (price.unit === 'second') return `$${price.usd < 0.1 ? price.usd.toFixed(3).replace(/0$/, '') : price.usd.toFixed(2)}/s`;
+  if (price.unit === 'minute') return `$${price.usd}/min`;
+  return '';
 }
 
 const usdLabel = (usd) => (usd > 0 && usd < 0.01 ? '<$0.01' : `$${usd.toFixed(2)}`);

@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { processLipSync, uploadFile } from "../muapi.js";
+import { processLipSync, uploadFile, videoTool } from "../muapi.js";
+import { useLeaveGuard } from "../runGuard.js";
+import { costRange, formatCostRange, unitPriceLabel } from "../pricing.js";
 import {
   lipsyncModels,
   imageLipSyncModels,
@@ -626,6 +628,23 @@ export default function LipSyncStudio({
     }
   };
 
+  // Price on the button: lip sync is billed on the audio's length (free probe;
+  // script-only HeyGen is priced on the script).
+  const [audioSeconds, setAudioSeconds] = useState(null);
+  useEffect(() => {
+    setAudioSeconds(null);
+    if (!audioUrl || !/^https:\/\//.test(audioUrl)) return undefined;
+    let live = true;
+    videoTool("probe", { url: audioUrl }).then((meta) => live && setAudioSeconds(meta.duration)).catch(() => {});
+    return () => { live = false; };
+  }, [audioUrl]);
+  const costLabel = formatCostRange(costRange(
+    selectedModel?.endpoint || selectedModelId,
+    { prompt: selectedModel?.hasPrompt || selectedModel?.audioOptional ? prompt : undefined, ...(showResolution ? { resolution: selectedResolution } : {}) },
+    { mediaSeconds: audioUrl ? audioSeconds ?? undefined : undefined },
+  )) || unitPriceLabel(selectedModel?.endpoint || selectedModelId); // no audio yet: the rate
+  useLeaveGuard(isGenerating);
+
   // ── Generation ──────────────────────────────────────────────────────────
   const handleGenerate = async () => {
     // Script-driven models (HeyGen Avatar IV) can speak the prompt instead of audio.
@@ -1086,9 +1105,10 @@ export default function LipSyncStudio({
               ) : generateError ? (
                 `Error: ${generateError}`
               ) : (
-                <>
+                <span className="flex flex-col items-center leading-tight">
                   <span>Sync Lip</span>
-                </>
+                  {costLabel && <span className="text-[11px] font-medium opacity-70 whitespace-nowrap">{costLabel}</span>}
+                </span>
               )}
             </PromptAction>
           </PromptFooter>

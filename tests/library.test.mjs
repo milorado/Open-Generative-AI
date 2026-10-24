@@ -216,6 +216,10 @@ test('completion records outputs once, with kinds, and lists them newest first',
 
     assert.equal(lib.listItems(parseListQuery({ kind: 'image' })).total, 2);
     assert.equal(lib.listItems(parseListQuery({ model: 'kling-v4' })).total, 1);
+    const byRequest = lib.listItems(parseListQuery({ requestId: img.requestId }));
+    assert.equal(byRequest.total, 2, 'a job\'s own outputs, however old');
+    assert.ok(byRequest.items.every((it) => it.requestId === img.requestId));
+    assert.equal(lib.listItems(parseListQuery({ requestId: 'no-such-id' })).total, 0);
     assert.equal(lib.listItems(parseListQuery({ q: 'FOX' })).total, 2);
     assert.equal(lib.listItems(parseListQuery({ q: '50%' })).total, 1, 'LIKE wildcards are escaped');
     assert.equal(lib.listItems(parseListQuery({ q: '%' })).total, 1);
