@@ -140,3 +140,26 @@ test('Replicate stays off until a token is set', () => {
     assert.equal(isReplicateConfigured({ REPLICATE_API_TOKEN: '  ' }), false);
     assert.equal(isReplicateConfigured({ REPLICATE_API_TOKEN: 'r8_x' }), true);
 });
+
+test('re-host cache: reuse the fal copies the Library recorded, never Replicate links', async () => {
+    const { recordedRehost } = await import('../lib/replicate/rehost.js');
+    const fal = [{ url: 'https://v3b.fal.media/files/b/x/a.png' }, { url: 'https://v3b.fal.media/files/b/x/b.png' }];
+    assert.deepEqual(recordedRehost(fal, 2), ['https://v3b.fal.media/files/b/x/a.png', 'https://v3b.fal.media/files/b/x/b.png']);
+    assert.equal(recordedRehost(fal, 3), null, 'a different number of outputs: re-host again');
+    assert.equal(recordedRehost([], 1), null, 'nothing recorded yet');
+    assert.equal(recordedRehost(null, 1), null);
+    assert.equal(recordedRehost([{ url: 'https://replicate.delivery/xezq/out.png' }], 1), null, 're-hosting failed last time: try again');
+    assert.equal(recordedRehost([{ url: '' }], 1), null);
+});
+
+test('a finished, recorded Replicate job is answered from the Library', async () => {
+    const { recordedResult } = await import('../lib/replicate/rehost.js');
+    const rows = [{ url: 'https://v3b.fal.media/files/b/x/a.png' }];
+    const lib = (status, out = rows) => ({ jobByRequestId: () => (status ? { status } : null), outputsForRequest: () => out });
+    assert.deepEqual(recordedResult(lib('completed'), 'rp_x'), { status: 'completed', outputs: ['https://v3b.fal.media/files/b/x/a.png'] });
+    assert.equal(recordedResult(lib('running'), 'rp_x'), null, 'still running: ask Replicate');
+    assert.equal(recordedResult(lib(null), 'rp_x'), null, 'unknown job');
+    assert.equal(recordedResult(lib('completed', [{ url: 'https://replicate.delivery/a.png' }]), 'rp_x'), null, 'not re-hosted yet');
+    assert.equal(recordedResult(lib('completed', []), 'rp_x'), null);
+    assert.equal(recordedResult(null, 'rp_x'), null);
+});

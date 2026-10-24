@@ -85,6 +85,14 @@ the Low angle preset and the same re-angled first frame, at 768p.
   the rescuer's head. The prompt now asks for a steady camera with the people fully
   in frame.
 
+- **Head-crop test, New angle.** Low angle with "Keep his whole head and face in
+  frame for the entire shot." in the direction box: $0.034 anchor + $0.30, approved
+  in the anchor preview. His face stayed fully in frame at a low angle for the
+  whole clip. The trade-off: his hands and the patient sit at the bottom edge,
+  with the patient mostly out of frame. The New angle prompt now asks for every
+  person's head, face and hands in frame by default. That wording extends the
+  tested one (it adds hands) and has not been run itself.
+
 **Decision.** Fix (b) is the default mode, "New angle"
 (`minimax-h3-reshoot-i2v`, fal `minimax/h3/image-to-video`). Reference mode stays
 as "Match motion", with fix (a)'s prompt, for when copying the motion exactly
@@ -157,9 +165,12 @@ Done 24 October 2026:
    SAM masks from fal, swap inside the mask only, then composite. Kling and Wan
    already swap the main subject well enough for single-person clips.
 
-Known gap: Replicate re-hosting is cached in memory. A dev reload or a server
-restart while a result is still on Replicate makes a second fal copy. This is
-harmless, but the Library could serve as the cache instead.
+Fixed 24 October 2026: Replicate re-hosting now uses the Library as its cache.
+A poll of a finished, recorded Replicate job is answered from the Library
+(`lib/replicate/rehost.js`). Before, a restart meant uploading the same file to
+fal again. Worse, a poll after Replicate's one-hour expiry reported the finished
+job as failed ("Replicate finished without an output"). Checked live on two
+older jobs, which returned their recorded fal copies.
 
 ## The Genjutsu question
 

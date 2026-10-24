@@ -62,6 +62,7 @@ import { resolveMediaPath, contentTypeFor } from '@/lib/library/paths';
 import { TRIPO_TOOLS, TRIPO_ONLY_TOOLS, isTripoEndpoint } from '@/lib/tripo/models';
 import { resolveModelSource } from '@/lib/tripo/source';
 import { submitWithFallback } from '@/lib/backendFallback';
+import { recordedRehost, recordedResult } from '@/lib/replicate/rehost';
 import { createIdempotencyCache, idempotencyKey } from '@/lib/idempotency';
 
 // Our generation gateway. The studio client (packages/studio/src/muapi.js)
@@ -423,6 +424,10 @@ async function rehostOnFal(urls) {
 
 function rehostedOutputs(requestId, urls) {
     if (!rehosted.has(requestId)) {
+        // Already re-hosted and recorded (earlier poll, before a restart): reuse it.
+        let recorded = null;
+        try { recorded = recordedRehost(getLibrary().outputsForRequest(requestId), urls.length); } catch { /* library unavailable */ }
+        if (recorded) return Promise.resolve(recorded);
         const job = rehostOnFal(urls).catch((error) => {
             console.warn(`[replicate] could not re-host ${requestId} on fal: ${error.message}`);
             rehosted.delete(requestId);
@@ -459,6 +464,10 @@ const replicateBackend = {
     async poll(id) {
         const decoded = decodeReplicateRequestId(id);
         if (!decoded) return null;
+        // Finished and recorded: answer from the Library (Replicate's copy expires).
+        let recorded = null;
+        try { recorded = recordedResult(getLibrary(), id); } catch { /* library unavailable */ }
+        if (recorded) return recorded;
         let result;
         try {
             result = toReplicateStatus(await createReplicateClient().getPrediction(decoded.predictionId));

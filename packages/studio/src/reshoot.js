@@ -77,7 +77,10 @@ export function reshootFromFramePrompt(angleId, action, direction = "") {
   const { words } = anglePreset(angleId);
   return [
     String(action || "").trim(),
-    `The camera stays where this first frame shows it, ${words}, steady for the whole shot, keeping the people fully in frame.`,
+    `The camera stays where this first frame shows it, ${words}, steady for the whole shot.`,
+    // "Fully in frame" alone still cropped heads at a low angle; naming head,
+    // face and hands kept the face in (test, 24 October 2026).
+    "Keep every person's whole head, face and hands in frame for the entire shot.",
     "Same people, clothes, setting and lighting as the first frame. Realistic, natural motion.",
     also(direction),
   ].filter(Boolean).join(" ");
