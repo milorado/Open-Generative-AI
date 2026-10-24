@@ -163,3 +163,95 @@ test('text-to-3D models get 3D prompt guidance; image ones take no prompt', () =
     assert.ok(directorProfile('tripo-p2-text').blocks.some((b) => b.startsWith('3D model specifics')));
     assert.equal(directorProfile('tripo-p2-image'), null);
 });
+
+// ─── Phase 2: rig check, rig, animate, export ───────────────────────────────
+
+import { toTripoToolRequest, TRIPO_TOOLS, TRIPO_ONLY_TOOLS, isTripoEndpoint, RIG_MODEL } from '../lib/tripo/models.js';
+import { resolveModelSource } from '../lib/tripo/source.js';
+import { ANIMATION_PRESETS, MAX_ANIMATIONS, isViewableModel, presetLabel } from '../packages/studio/src/threeD.js';
+import { gatewayModels } from '../packages/studio/src/models.js';
+
+test('rig, rig check, animate and export map onto Tripo bodies', () => {
+    assert.deepEqual(toTripoToolRequest('tripo-rig-check', { tripo_input: 'task_g1' }), { path: '/animations/rig-check', body: { input: 'task_g1' } });
+    assert.deepEqual(toTripoToolRequest('tripo-rig', { tripo_input: 'task_g1' }), {
+        path: '/animations/rig',
+        body: { input: 'task_g1', model: RIG_MODEL, rig_type: 'biped', out_format: 'glb', spec: 'mixamo' },
+    }, 'Mixamo bones by default');
+    assert.equal(toTripoToolRequest('tripo-rig', { tripo_input: 'task_g1', spec: 'unity' }).body.spec, 'unity');
+    assert.equal(toTripoToolRequest('tripo-rig', { tripo_input: 'task_g1', spec: 'bogus' }).body.spec, 'mixamo');
+    const quad = toTripoToolRequest('tripo-rig', { tripo_input: 'https://v3.fal.media/m.glb', rig_type: 'quadruped', spec: 'unity' });
+    assert.equal(quad.body.rig_type, 'quadruped');
+    assert.equal(quad.body.spec, undefined, 'bone naming is biped-only');
+
+    const one = toTripoToolRequest('tripo-animate', { tripo_input: 'task_r1', animations: ['preset:idle'], animate_in_place: true });
+    assert.deepEqual(one.body, { input: 'task_r1', out_format: 'glb', animate_in_place: true, animation: 'preset:idle' });
+    const many = toTripoToolRequest('tripo-animate', { tripo_input: 'task_r1', animations: ['preset:idle', 'preset:walk', 'preset:idle', 'preset:run', 'preset:jump', 'preset:turn', 'preset:fall', 'bad preset!'] });
+    assert.deepEqual(many.body.animations, ['preset:idle', 'preset:walk', 'preset:run', 'preset:jump', 'preset:turn'], 'deduped, filtered, max 5');
+    assert.equal(toTripoToolRequest('tripo-animate', { tripo_input: 'https://x/m.glb', animations: ['preset:idle'] }), null, 'retarget needs a Tripo rig task');
+    assert.equal(toTripoToolRequest('tripo-animate', { tripo_input: 'file_abc', animations: ['preset:idle'] }), null);
+    assert.equal(toTripoToolRequest('tripo-animate', { tripo_input: '1d6f5eea-d3e7-477b-b19e-03ae02621761', animations: ['preset:walk'] }).body.animation, 'preset:walk', 'real Tripo task ids are UUIDs');
+    assert.equal(toTripoToolRequest('tripo-animate', { tripo_input: 'task_r1', animations: [] }), null);
+
+    assert.deepEqual(toTripoToolRequest('tripo-export', { tripo_input: 'task_g1', format: 'usdz' }).body, { input: 'task_g1', format: 'USDZ' });
+    assert.equal(toTripoToolRequest('tripo-export', { tripo_input: 'task_g1', format: 'exe' }).body.format, 'FBX');
+    assert.equal(toTripoToolRequest('tripo-rig', {}), null, 'no resolved source');
+    assert.equal(toTripoRequest('tripo-rig', { tripo_input: 'task_g1' }).path, '/animations/rig', 'toTripoRequest dispatches tools');
+});
+
+test('tool endpoints: ids round-trip, only auto-rig has a fal (Meshy) backup', () => {
+    for (const endpoint of Object.keys(TRIPO_TOOLS)) {
+        assert.ok(isTripoEndpoint(endpoint));
+        assert.deepEqual(decodeRequestId(encodeRequestId(endpoint, 'task_t')), { endpoint, taskId: 'task_t' });
+        assert.ok(TRIPO_PRICES[endpoint], endpoint);
+    }
+    assert.ok(gatewayModels['tripo-rig']?.fal?.id === 'fal-ai/meshy/rigging');
+    for (const endpoint of TRIPO_ONLY_TOOLS) assert.equal(gatewayModels[endpoint], undefined, `${endpoint} never reaches fal`);
+    assert.equal(kindForEndpoint('tripo-rig'), 'model');
+});
+
+test('a rig check returns a verdict, not a file', () => {
+    assert.deepEqual(toGatewayStatus({ status: 'success', output: { riggable: true, rig_type: 'quadruped' }, credits_consumed: 0 }), { status: 'completed', outputs: [], data: { riggable: true, rig_type: 'quadruped' } });
+    assert.deepEqual(toGatewayStatus({ status: 'success', output: { riggable: false } }).data, { riggable: false, rig_type: null });
+});
+
+test('the source model resolves to a Tripo task, a public URL, or an upload', async () => {
+    const tripoGen = encodeRequestId('tripo-p2-image', 'task_gen');
+    const tripoRig = encodeRequestId('tripo-rig', 'task_rig');
+    const rows = {
+        [tripoGen]: [{ kind: 'model', url: 'https://tripo-data.rg1.data.tripo3d.com/m.glb', local_path: '2026-10/a.glb' }, { kind: 'image', url: 'https://tripo-data.rg1.data.tripo3d.com/p.webp' }],
+        [tripoRig]: [{ kind: 'model', url: 'https://tripo-data.rg1.data.tripo3d.com/rigged.glb', local_path: '2026-10/b.glb' }],
+        falGen: [{ kind: 'image', url: 'https://v3b.fal.media/p.png' }, { kind: 'model', url: 'https://v3b.fal.media/m.glb', local_path: '2026-10/c.glb' }],
+        localOnly: [{ kind: 'model', url: 'not a url', local_path: '2026-10/d.glb' }],
+        notSaved: [],
+    };
+    const deps = { outputsFor: (id) => rows[id] || [], uploadLocal: async (o) => `file_${o.local_path.split('/')[1]}` };
+    assert.deepEqual(await resolveModelSource(tripoGen, deps), { tripoInput: 'task_gen', publicUrl: 'https://tripo-data.rg1.data.tripo3d.com/m.glb', tripoTask: { endpoint: 'tripo-p2-image', taskId: 'task_gen' } });
+    const rig = await resolveModelSource(tripoRig, deps);
+    assert.equal(rig.tripoInput, 'task_rig', 'Tripo rigs and animations go by task id too (keeps animation on convert)');
+    assert.equal(rig.tripoTask.endpoint, 'tripo-rig', 'the route uses this to animate');
+    assert.deepEqual(await resolveModelSource('falGen', deps), { tripoInput: 'https://v3b.fal.media/m.glb', publicUrl: 'https://v3b.fal.media/m.glb', tripoTask: null });
+    assert.deepEqual(await resolveModelSource('localOnly', deps), { tripoInput: 'file_d.glb', publicUrl: null, tripoTask: null });
+    await assert.rejects(resolveModelSource('notSaved', deps), (e) => e.httpStatus === 400 && /not in the Library/.test(e.message));
+    await assert.rejects(resolveModelSource('', deps), (e) => e.httpStatus === 400);
+    await assert.rejects(resolveModelSource('localOnly', { outputsFor: deps.outputsFor }), /no copy Tripo can read/);
+});
+
+test('tool prices: free check, $0.25 rig, $0.10 per animation, $0.05 export; $0.80 Meshy backup', () => {
+    assert.equal(estimateTripo('tripo-rig-check', {}).usd, 0);
+    assert.equal(estimateTripo('tripo-rig', { rig_type: 'biped' }).usd, 0.25);
+    assert.equal(estimateTripo('tripo-animate', { animations: ['preset:idle', 'preset:walk', 'preset:run'] }).usd, 0.3);
+    assert.equal(estimateTripo('tripo-animate', {}).usd, 0.1);
+    assert.equal(estimateTripo('tripo-export', { format: 'FBX' }).usd, 0.05);
+    assert.equal(estimateCost('tripo-rig', {}).usd, 0.8);
+});
+
+test('Meshy rigging output: the rigged GLB is the model', () => {
+    assert.deepEqual(extractOutputs({ rigged_character_glb: { url: 'https://v3.fal.media/r.glb' }, rigged_character_fbx: { url: 'https://v3.fal.media/r.fbx' }, basic_animations: {} }), ['https://v3.fal.media/r.glb']);
+});
+
+test('studio helpers: presets per rig type, viewable files', () => {
+    assert.ok(ANIMATION_PRESETS.biped.length >= 10 && ANIMATION_PRESETS.biped.length > MAX_ANIMATIONS);
+    assert.equal(presetLabel('preset:quadruped:walk'), 'walk');
+    assert.ok(isViewableModel('/api/media/2026-10/a.glb'));
+    assert.ok(!isViewableModel('/api/media/2026-10/a.fbx'));
+});

@@ -158,8 +158,17 @@ Sidebar → **3D**: image or text to a textured 3D model (GLB) with Tripo P2
 in-browser viewer (`<model-viewer>`) and saved in the Library under **3D**.
 With `TRIPO_API_KEY` set, the four endpoints run on Tripo's own API; fal's
 Tripo listings are the fallback at the same price. Content-policy refusals
-aren't retried on fal. Rigging and animation are phase 2 of
-[docs/3d-tab-plan.md](docs/3d-tab-plan.md). Code: `lib/tripo/`.
+aren't retried on fal.
+
+A finished model can be rigged and exported:
+- **Rig check:** free.
+- **Auto-rig:** $0.25. Bipeds can use Mixamo (default), Unity, Unreal, VRM or
+  ActorCore bones. Meshy on fal is the $0.80 backup.
+- **Animation presets:** $0.10 each, up to 5 per run, playable in the viewer.
+- **Export:** to FBX, GLTF, USDZ, OBJ, STL or 3MF for $0.05.
+
+Plan and test notes: [docs/3d-tab-plan.md](docs/3d-tab-plan.md).
+Code: `lib/tripo/`.
 
 ### Higgsfield backend (optional)
 

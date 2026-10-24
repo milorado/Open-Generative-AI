@@ -397,6 +397,59 @@ export const v2vModels = [
     fal: { id: 'blackforestlabs/flux-video-upscale', fields: ['video_url'] },
   },
   {
+    id: 'topaz-upscale-precision',
+    name: 'Topaz Upscale (Precision)',
+    endpoint: 'topaz-upscale-precision',
+    family: 'topaz',
+    provider: 'topaz',
+    provider_name: 'Topaz Labs',
+    videoField: 'video_url',
+    hasPrompt: false,
+    description: 'Faithful 2x upscale (Proteus): 1080p → 4K for $0.60 per 10 s. Output is H.264 so browsers play it.',
+    inputs: {
+      model: { name: 'model', title: 'Topaz model', type: 'string', enum: ['Proteus', 'Proteus Natural', 'Iris', 'Artemis High Quality', 'Gaia HQ', 'Gaia 2', 'Rhea', 'Theia Fine Tune Detail'], default: 'Proteus', description: 'Proteus fits most footage; Gaia 2 is for animation; Iris for faces.' },
+      upscale_factor: { name: 'upscale_factor', title: 'Scale', type: 'number', enum: [2, 4], default: 2 },
+    },
+    fal: { id: 'topaz/upscale/video/precision', fields: ['video_url', 'model', 'upscale_factor', 'H264_output'], defaults: { model: 'Proteus', upscale_factor: 2, H264_output: true } },
+  },
+  {
+    id: 'topaz-upscale-starlight',
+    name: 'Topaz Upscale (Starlight Fast 2, generative)',
+    endpoint: 'topaz-upscale-starlight',
+    family: 'topaz',
+    provider: 'topaz',
+    provider_name: 'Topaz Labs',
+    videoField: 'video_url',
+    hasPrompt: false,
+    description: 'Generative 2x upscale that adds real texture (skin, fabric, edges): 1080p → 4K for about $1.30 per 10 s. It can change faces and hands slightly; slow (~20 min per 10 s).',
+    inputs: {
+      upscale_factor: { name: 'upscale_factor', title: 'Scale', type: 'number', enum: [2, 4], default: 2 },
+    },
+    fal: { id: 'topaz/upscale/video/generative', fields: ['video_url', 'model', 'upscale_factor', 'H264_output'], defaults: { model: 'Starlight Fast 2', upscale_factor: 2, H264_output: true } },
+  },
+  {
+    id: 'bytedance-upscale-video',
+    name: 'ByteDance Upscaler (4K)',
+    endpoint: 'bytedance-upscale-video',
+    family: 'bytedance',
+    provider: 'bytedance',
+    provider_name: 'ByteDance',
+    videoField: 'video_url',
+    hasPrompt: false,
+    description: 'Cheap upscale to a target size: 4K for $0.29 per 10 s at 30 fps; tuned for AI-generated video.',
+    inputs: {
+      resolution: { name: 'resolution', title: 'Target', type: 'string', enum: ['1080p', '2k', '4k'], default: '4k' },
+      enhancement_preset: { name: 'enhancement_preset', title: 'Footage', type: 'string', enum: ['aigc', 'general', 'ugc', 'short_series', 'old_film'], default: 'aigc' },
+    },
+    fal: {
+      id: 'fal-ai/bytedance-upscaler/upscale/video',
+      fields: ['video_url', 'target_resolution', 'enhancement_preset', 'enhancement_tier', 'fidelity', 'target_fps'],
+      // 30 fps keeps the base price (60 fps doubles it); 'pro' tier would cost 10x.
+      defaults: { resolution: '4k', enhancement_preset: 'aigc', enhancement_tier: 'standard', fidelity: 'high', target_fps: 30 },
+      rename: { resolution: 'target_resolution' },
+    },
+  },
+  {
     id: 'hunyuan-foley',
     name: 'Hunyuan Foley',
     endpoint: 'hunyuan-foley',
@@ -767,9 +820,28 @@ export const threeDModels = [
   },
 ];
 
+// Auto-rig for a model made above. Tripo's own rigging runs it (lib/tripo,
+// with Mixamo/Unity/Unreal/VRM skeletons); Meshy rigging on fal is the backup,
+// with its own skeleton. The route fills model_url from the source model.
+// Rig check, animation and export are Tripo-only (lib/tripo TRIPO_TOOLS).
+export const threeDToolModels = [
+  {
+    id: 'tripo-rig',
+    name: 'Auto-rig',
+    endpoint: 'tripo-rig',
+    family: 'tripo',
+    provider: 'tripo',
+    provider_name: 'Tripo',
+    hasPrompt: false,
+    description: 'Adds a skeleton to a 3D model. $0.25 on Tripo; $0.80 on the Meshy backup.',
+    inputs: {},
+    fal: { id: 'fal-ai/meshy/rigging', fields: ['model_url', 'height_meters'], defaults: { height_meters: 1.7 } },
+  },
+];
+
 // Every model the fal gateway may run, keyed by endpoint.
 export const gatewayModels = Object.fromEntries(
-  [...t2iModels, ...i2iModels, ...t2vModels, ...i2vModels, ...referenceModels, ...v2vModels, ...lipsyncModels, ...translateModels, ...recastModels, ...audioModels, ...utilityModels, ...threeDModels]
+  [...t2iModels, ...i2iModels, ...t2vModels, ...i2vModels, ...referenceModels, ...v2vModels, ...lipsyncModels, ...translateModels, ...recastModels, ...audioModels, ...utilityModels, ...threeDModels, ...threeDToolModels]
     .map((m) => [m.endpoint, m]),
 );
 

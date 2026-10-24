@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { generateVideo, generateI2V, processV2V, uploadFile } from "../muapi.js";
+import { useHandoff } from "../handoff.js";
+import CompareSlider from "./CompareSlider.jsx";
 import DrawModal from "./DrawModal.jsx";
 import ProviderBadge from "./ProviderBadge.jsx";
 import {
@@ -363,6 +365,7 @@ export default function VideoStudio({
   const [generating, setGenerating] = useState(false);
   const [generateError, setGenerateError] = useState(null);
   const [fullscreenUrl, setFullscreenUrl] = useState(null);
+  const [compare, setCompare] = useState(null); // { before, after } for v2v results
   const [canvasUrl, setCanvasUrl] = useState(null);
   const [canvasModel, setCanvasModel] = useState(null);
   const [showCanvas, setShowCanvas] = useState(false);
@@ -745,6 +748,29 @@ export default function VideoStudio({
     }
   }, [droppedFiles, onFilesHandled, processDroppedVideo, uploadImageReference]);
 
+  // Media sent from another studio: a still becomes the first frame /
+  // reference ("Animate this still"); a video opens in video-to-video mode.
+  useHandoff("video", (payload) => {
+    if (payload.videoUrl) {
+      setUploadedVideoUrl(payload.videoUrl);
+      setUploadedVideoName(payload.name || "From another studio");
+      setUploadedImageUrl(null);
+      setImageMode(false);
+      setV2vMode(true);
+      const target = v2vModels.find((m) => m.id === payload.model) || v2vModels[0];
+      setSelectedModel(target.id);
+      setSelectedModelName(target.name);
+      applyControlsForModel(target.id, false, true);
+      setPrompt("");
+      setPromptDisabled(!target.hasPrompt);
+      return;
+    }
+    if (payload.imageUrl) {
+      applyImageReferenceUrl(payload.imageUrl);
+      if (payload.prompt) setPrompt(payload.prompt);
+    }
+  });
+
   // Initialise controls for default model on mount
   useEffect(() => {
     if (hasRestored.current) return;
@@ -1029,6 +1055,7 @@ export default function VideoStudio({
           prompt: currentModel?.hasPrompt ? trimmedPrompt : "",
           model: selectedModel,
           timestamp: new Date().toISOString(),
+          sourceUrl: uploadedVideoUrl,
         };
         addToLocalHistory(entry);
         showVideoInCanvas(res.url, selectedModel);
@@ -1277,6 +1304,19 @@ export default function VideoStudio({
                   
                   {/* Overlay actions */}
                   <div className="absolute top-2 right-2 flex flex-col gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                    {entry.sourceUrl && (
+                      <button
+                        type="button"
+                        title="Compare with the source video"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCompare({ before: entry.sourceUrl, after: entry.url });
+                        }}
+                        className="p-2 bg-black/60 backdrop-blur-md rounded-full text-white hover:bg-primary hover:text-black transition-all border border-white/10 text-[10px] font-bold leading-none"
+                      >
+                        ⇆
+                      </button>
+                    )}
                     <button
                       type="button"
                       title="Fullscreen"
@@ -1967,6 +2007,7 @@ export default function VideoStudio({
       </PromptComposer>
 
       {/* ── FULLSCREEN VIDEO MODAL ── */}
+      {compare && <CompareSlider before={compare.before} after={compare.after} onClose={() => setCompare(null)} />}
       {fullscreenUrl && (
         <div 
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/95 backdrop-blur-sm animate-fade-in"

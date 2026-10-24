@@ -133,6 +133,30 @@ export async function generate3D(apiKey, params) {
     return submitAndPoll(modelInfo.endpoint, payload, apiKey, params.onRequestId, 600);
 }
 
+// Rig check / auto-rig / animate / export on a model made earlier
+// (source_request_id = that job's request id). Resolves with outputs (the new
+// model file) and, for the rig check, data: { riggable, rig_type }.
+export async function run3DTool(apiKey, endpoint, payload, onRequestId) {
+    return submitAndPoll(endpoint, payload, apiKey, onRequestId, 450);
+}
+
+// Free server-side video tools (app/api/tools/video): probe, frame, trim, fit.
+export async function videoTool(op, body = {}) {
+    const response = await fetch(`${BASE_URL}/tools/video`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op, ...body }),
+    });
+    const text = await response.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+    if (!response.ok) {
+        notifyAuthRequired(response.status, text);
+        throw new Error(data?.error || `Video tool failed (${response.status})`);
+    }
+    return data;
+}
+
 export async function generateI2I(apiKey, params) {
     const modelInfo = getI2IModelById(params.model);
     const endpoint = modelInfo?.endpoint || params.model;

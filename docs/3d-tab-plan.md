@@ -4,7 +4,75 @@ Image or text to 3D model, then auto-rig and animate, with a 3D preview and the
 Library. **Tripo's own API (V3) is the primary backend, with fal as the backup**,
 following the same pattern as BytePlus and Replicate. Researched 2026-10-24 from
 Tripo's V3 docs (developers.tripo3d.ai) and fal's model schemas and billing
-data. Nothing is built yet.
+data.
+
+**Status: phase 1 built (2026-10-24).**
+- **Code:**
+  - `lib/tripo/`: client, request mapping and `tp_` request ids.
+  - A `tripo` gateway backend ahead of fal.
+  - Four catalog endpoints with fal fallbacks: `tripo-p2-text`,
+    `tripo-p2-image`, `tripo-h31-text` and `tripo-h31-image`.
+  - `model3d` pricing, in both `PRICES` and `TRIPO_PRICES`.
+  - A Library `model` kind (GLB served as `model/gltf-binary`), with a 3D
+    filter and viewer.
+  - The **3D Studio** tab (sidebar → 3D), using `<model-viewer>` 4.4.0.
+- **Tested:**
+  - fal H3.1 bare ($0.10): a GLB plus a preview went into the Library and
+    the viewer.
+  - Tripo's live API with a fake key: the auth error was mapped correctly.
+  - **A real Tripo task.** H3.1 text, bare, run through the 3D Studio:
+    - Tripo finished it in 85 s and billed 10 credits ($0.10), matching the
+      estimate.
+    - The output came from `tripo-data.rg1.data.tripo3d.com`, which
+      `*.tripo3d.com` covers. It was stored as `binary/octet-stream` and is
+      served as `model/gltf-binary`.
+- **Fixes from that test:**
+  - Tripo's file host sends no CORS header, so the browser can't load its
+    files from our page. The 3D Studio now shows the Library's local copy.
+  - The viewer now loads at once. It used to wait until scrolled into view,
+    so below the fold it never started.
+
+**Status: phase 2 built (2026-10-24, uncommitted).**
+- **New tool endpoints:** `tripo-rig-check`, `tripo-rig`, `tripo-animate` and
+  `tripo-export`.
+  - `tripo-rig` falls back to Meshy rigging on fal (`fal-ai/meshy/rigging`).
+  - The other three run only on Tripo.
+- **Source resolution:** each tool takes the `source_request_id` of an
+  earlier job. `lib/tripo/source.js` turns it into Tripo's `input`:
+  - a Tripo task id, for anything Tripo made;
+  - a public URL (fal), which is also what Meshy is given;
+  - an uploaded `file_token`, for local-only copies.
+- **3D Studio:** a next-steps panel (`ThreeDNextSteps.jsx`).
+  - **Rig:** the rig check, rig type, and bone naming (Mixamo by default;
+    Unity, Unreal, VRM, ActorCore and Tripo one click away).
+  - **Animate:** up to 5 presets, with an "in place" option.
+  - **Export:** FBX, GLTF, USDZ, OBJ, STL or 3MF.
+  - An **animation clip picker** in the viewer.
+  - Non-GLB files show as downloads.
+- **Prices:**
+  - Tripo: check free, rig $0.25, $0.10 per animation, export $0.05.
+  - Meshy backup rig: $0.80.
+- **Shared options:** live in `packages/studio/src/threeD.js`. 310 tests pass.
+- **Live test on Tripo (2026-10-24),** run in the studio, 70 credits ($0.70)
+  in total:
+  - **Model:** an H3.1 character.
+  - **Rig check:** riggable, biped.
+  - **Rig:** Mixamo bones, $0.25.
+  - **Animate:** idle and walk, $0.20. Both clips play in the viewer.
+  - **Export:** FBX with the `mixamorig` skeleton and 397 animation curve
+    nodes, $0.05.
+- **Found and fixed in that test:**
+  - **Task ids:** Tripo's real task ids are UUIDs, not `task_…`, so the
+    `task_` check was dropped.
+  - **Lost animations on export:** converting an animated GLB **by URL**
+    dropped its animation. Every Tripo-made source now goes **by task id**,
+    which keeps it.
+  - **Animation not starting:** autoplay didn't start the clip, so the viewer
+    now starts the first clip itself.
+  - **Collapsed viewer:** the viewer wrapper had lost the panel's absolute
+    positioning, which collapsed it.
+- **Not tested live:** the Meshy backup, which only runs when Tripo is down
+  or not configured.
 
 ## Why this split
 

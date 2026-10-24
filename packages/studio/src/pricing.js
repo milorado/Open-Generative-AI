@@ -130,6 +130,21 @@ const P = {
     length: 'media', maxSeconds: 20,
     notes: 'Billing is calculated per second of output video, by resolution and mode. In precise mode, 1080p costs $0.084 per second, 2K costs $0.15 per second, and 4K costs $0.33 per second. Creative mode costs more at each tier: $0.12, $0.21, and $0.474 per second respectively. A 10-second 1080p clip runs $0.84 in precise mode or $1.20 in creative mode. You are charged for the delivered output only. (fal defaults to creativity 1 = creative mode; the output tier depends on the source size x2, so we assume 4K unless opts.outputResolution says otherwise. Input max 20 s.)',
   },
+  'topaz-upscale-precision': {
+    unit: 'second', usd: 0.06, length: 'media', maxSeconds: 60,
+    notes: 'Your request will cost $0.10 per 10 seconds of output at 720p, $0.20 at 1080p, and $0.60 at 4K with the precision models (Proteus, Artemis, Iris, Dione, Theia, Gaia HQ/CG, and Rhea). Proteus Natural (2x only) costs $0.10 per 10 seconds at 720p, $0.20 at 1080p, and $0.50 at 4K. (Checked 2026-10-24. The output size is the input size x the scale, which the gateway does not probe, so we price the 4K tier; an unknown length is taken as 60 s.)',
+    checked: '2026-10-24',
+  },
+  'topaz-upscale-starlight': {
+    unit: 'second', usd: 0.13, length: 'media', maxSeconds: 60,
+    notes: 'Pricing uses the selected model, output resolution, frame rate, and duration. At 30 fps, 10 seconds costs $1.20 up to 1080p or $2.60 at 4K with Starlight Precise 2.6, HQ, Mini, or Sharp; Starlight Fast 2 costs $0.60 up to 1080p or $1.30 at 4K. At 60 fps, the same 10-second examples cost $2.40/$5.10 for the quality models or $1.20/$2.60 for Fast 2. (Checked 2026-10-24. We send Starlight Fast 2 and price the 4K tier; the output size depends on the input, which the gateway does not probe for size.)',
+    checked: '2026-10-24',
+  },
+  'bytedance-upscale-video': {
+    unit: 'second', usd: 0.0288, byResolution: { '1080p': 0.0072, '2k': 0.0144, '4k': 0.0288 }, length: 'media', maxSeconds: 60,
+    notes: '1080p costs $0.0072/s, 2K costs $0.0144/s, and 4K costs $0.0288/s, at a 30fps rate. Processing at 60fps doubles the cost for any resolution. Processing in pro mode makes the price 10 times of the normal price. (Checked 2026-10-24. We send 30 fps and the standard tier; an unknown length is taken as 60 s.)',
+    checked: '2026-10-24',
+  },
   'hunyuan-foley': {
     unit: 'second', usd: 0.01, blockSeconds: 10, length: 'media',
     notes: 'Your request will cost $0.1 per 10 second. (usd is per second; we round up to whole 10-second blocks. No max video length on the page, so the input length must be given.)',
@@ -197,6 +212,11 @@ const P = {
   'tripo-p2-text': { unit: 'model3d', usd: 1.30, bare: 1.00, textured: 1.10, textureAdd: { fast: 0, standard: 0, detailed: 0.10, extreme: 0.20 }, quad: 0, notes: NOTES.tripoP2, checked: '2026-10-24' },
   'tripo-p2-image': { unit: 'model3d', usd: 1.30, bare: 1.00, textured: 1.10, textureAdd: { fast: 0, standard: 0, detailed: 0.10, extreme: 0.20 }, quad: 0, notes: NOTES.tripoP2, checked: '2026-10-24' },
   'tripo-h31-text': { unit: 'model3d', usd: 0.55, bare: 0.10, textured: 0.20, textureAdd: { standard: 0, detailed: 0.10 }, detailedGeometry: 0.20, quad: 0.05, notes: NOTES.tripoH31Text, checked: '2026-10-24' },
+  'tripo-rig': {
+    unit: 'request', usd: 0.80,
+    notes: 'Meshy rigging on fal: $0.80 per generation (fal billing data, read 2026-10-24; the page shows no price sentence). Used only when Tripo is not configured or refuses; Tripo rigs for $0.25.',
+    checked: '2026-10-24',
+  },
   'tripo-h31-image': { unit: 'model3d', usd: 0.65, bare: 0.20, textured: 0.30, textureAdd: { standard: 0, detailed: 0.10 }, detailedGeometry: 0.20, quad: 0.05, notes: NOTES.tripoH31Image, checked: '2026-10-24' },
 
   // ── Utility (server-side, no studio picker) ────────────────────────────────
@@ -206,7 +226,7 @@ const P = {
   },
 };
 
-export const UNITS = ['image', 'megapixel', 'second', 'video', 'request', '1k_chars', 'minute', 'model3d'];
+export const UNITS = ['image', 'megapixel', 'second', 'video', 'request', '1k_chars', 'minute', 'model3d', 'per_item'];
 
 export const PRICES = Object.fromEntries(
   Object.entries(P).map(([endpoint, entry]) => {
@@ -229,7 +249,7 @@ const IMAGE_SIZE_PX = {
 const ASPECT_TO_SIZE = { '1:1': 'square_hd', '4:3': 'landscape_4_3', '3:4': 'portrait_4_3', '16:9': 'landscape_16_9', '9:16': 'portrait_16_9' };
 const MP = 1024 * 1024; // fal: "1 megapixel is 1024 × 1024 pixels"
 
-const round = (usd) => Math.ceil(usd * 10000 - 1e-9) / 10000; // up to $0.0001
+const round = (usd) => Math.ceil(usd * 10000 - 1e-9) / 10000 || 0; // up to $0.0001 (|| 0: no -0)
 const num = (v) => (v === undefined || v === null || v === '' ? NaN : Number(v));
 const lower = (v) => (typeof v === 'string' ? v.toLowerCase() : v);
 
@@ -435,6 +455,14 @@ export function estimateCost(endpoint, params = {}, opts = {}) {
       if (params.quad === true && price.quad) { usd += price.quad; notes.push(`quad +$${price.quad}`); }
       break;
     }
+    case 'per_item': {
+      // One price per item in a list param (Tripo: per animation retargeted).
+      const items = params[price.countField];
+      const n = Math.max(1, Array.isArray(items) ? items.length : items ? 1 : 0);
+      usd = n * price.usd;
+      basis = `${n} × $${price.usd}`;
+      break;
+    }
     case 'video':
     case 'request':
       usd = price.usd;
@@ -507,15 +535,23 @@ export function estimateReplicate(endpoint, params = {}, opts = {}) {
 // Tripo's own API bills the same credits as fal's Tripo listings, $0.01 each
 // (https://developers.tripo3d.ai/en/pricing, checked 2026-10-24), except that it
 // lists quad mesh as +5 credits on every series (fal: free on P2).
-export const TRIPO_PRICES = Object.fromEntries(
-  ['tripo-p2-text', 'tripo-p2-image', 'tripo-h31-text', 'tripo-h31-image'].map((endpoint) => [endpoint, {
-    ...PRICES[endpoint],
-    quad: 0.05,
-    notes: 'Tripo API: 1 credit = $0.01. P series 100 credits bare / 110 textured; H series text 10 / 20, image 20 / 30; detailed texture +10, 8K +20, detailed geometry +20, quad +5.',
-    source: 'https://developers.tripo3d.ai/en/pricing',
-    checked: '2026-10-24',
-  }]),
-);
+const TRIPO_SOURCE = { source: 'https://developers.tripo3d.ai/en/pricing', checked: '2026-10-24' };
+export const TRIPO_PRICES = {
+  ...Object.fromEntries(
+    ['tripo-p2-text', 'tripo-p2-image', 'tripo-h31-text', 'tripo-h31-image'].map((endpoint) => [endpoint, {
+      ...PRICES[endpoint],
+      quad: 0.05,
+      notes: 'Tripo API: 1 credit = $0.01. P series 100 credits bare / 110 textured; H series text 10 / 20, image 20 / 30; detailed texture +10, 8K +20, detailed geometry +20, quad +5.',
+      ...TRIPO_SOURCE,
+    }]),
+  ),
+  // Animation: rig check free, auto-rig 25 credits, retarget 10 per animation;
+  // format convert 5 (basic: format only, which is all we send).
+  'tripo-rig-check': { unit: 'request', usd: 0, notes: 'Rig Check: free.', ...TRIPO_SOURCE },
+  'tripo-rig': { unit: 'request', usd: 0.25, notes: 'Auto Rig: 25 credits.', ...TRIPO_SOURCE },
+  'tripo-animate': { unit: 'per_item', usd: 0.10, countField: 'animations', notes: 'Animation Retarget: 10 credits per animation.', ...TRIPO_SOURCE },
+  'tripo-export': { unit: 'request', usd: 0.05, notes: 'Format Convert (Basic): 5 credits.', ...TRIPO_SOURCE },
+};
 
 /** Prices a 3D request on Tripo's own API (same params as estimateCost). */
 export function estimateTripo(endpoint, params = {}, opts = {}) {

@@ -10,7 +10,7 @@ test('every gateway endpoint has a valid PRICES entry', () => {
     assert.ok(UNITS.includes(p.unit), `${endpoint}: bad unit ${p.unit}`);
     assert.ok(p.usd === null || (typeof p.usd === 'number' && p.usd > 0), `${endpoint}: bad usd`);
     assert.equal(p.source, `https://fal.ai/models/${model.fal.id}`);
-    assert.equal(p.checked, endpoint.startsWith('tripo-') ? '2026-10-24' : '2026-10-22');
+    assert.match(p.checked, /^2026-10-2[2-4]$/, `${endpoint}: checked date`);
     assert.ok(typeof p.notes === 'string' && p.notes.length > 10, `${endpoint}: notes`);
   }
   for (const endpoint of Object.keys(PRICES)) assert.ok(gatewayModels[endpoint], `stale price ${endpoint}`);
@@ -92,4 +92,41 @@ test('estimateBatch sums rows and flags unknowns', () => {
   assert.equal(batch.unknown, 1);
   assert.equal(batch.complete, false);
   assert.equal(batch.items.length, 3);
+});
+
+test('video upscalers: Topaz Precision $0.06/s at 4K, ByteDance by target size', async () => {
+  const { getGatewayModel, toFalInput } = await import('../lib/falGateway.js');
+  const topaz = toFalInput(getGatewayModel('topaz-upscale-precision'), { video_url: 'https://v3.fal.media/v.mp4' });
+  assert.deepEqual(topaz, { model: 'Proteus', upscale_factor: 2, H264_output: true, video_url: 'https://v3.fal.media/v.mp4' });
+  const bd = toFalInput(getGatewayModel('bytedance-upscale-video'), { video_url: 'https://v3.fal.media/v.mp4', resolution: '2k' });
+  assert.equal(bd.target_resolution, '2k');
+  assert.equal(bd.target_fps, 30, '60 fps would double the price');
+  assert.equal(bd.enhancement_tier, 'standard', "'pro' would cost 10x");
+  assert.equal(estimateCost('topaz-upscale-precision', {}, { mediaSeconds: 10 }).usd, 0.6);
+  assert.equal(estimateCost('bytedance-upscale-video', {}, { mediaSeconds: 10 }).usd, 0.288);
+  assert.equal(estimateCost('bytedance-upscale-video', { resolution: '1080p' }, { mediaSeconds: 10 }).usd, 0.072);
+  assert.equal(estimateCost('topaz-upscale-precision', {}).usd, 3.6, 'unknown length → 60 s at the 4K rate');
+});
+
+test('input media is measured for models billed by its length, and the estimate uses it', async () => {
+  const { mediaInputs, pricedByMediaLength, measureMedia } = await import('../lib/spend/mediaLength.js');
+  assert.deepEqual(mediaInputs({ video_url: 'https://v3.fal.media/a.mp4', audio_url: 'http://insecure/b.mp3', videos_list: ['https://v3.fal.media/a.mp4', 'https://v3.fal.media/c.mp4'] }),
+    [{ url: 'https://v3.fal.media/a.mp4', video: true }, { url: 'https://v3.fal.media/c.mp4', video: true }], 'https only, deduplicated');
+  assert.ok(pricedByMediaLength('topaz-upscale-precision'));
+  assert.ok(pricedByMediaLength('heygen-translate'));
+  assert.ok(pricedByMediaLength('seedance-2.5-reference'), 'Seedance on BytePlus bills input video seconds');
+  assert.ok(!pricedByMediaLength('flux-schnell'));
+
+  const lengths = { 'https://v3.fal.media/ten.mp4': 10.28, 'https://v3.fal.media/four.mp4': 4 };
+  const probe = async (url) => ({ duration: lengths[url] });
+  assert.deepEqual(await measureMedia('topaz-upscale-precision', { video_url: 'https://v3.fal.media/ten.mp4' }, { probe }), { mediaSeconds: 10.28, inputVideoSeconds: 10.28 });
+  assert.deepEqual(await measureMedia('flux-schnell', { video_url: 'https://v3.fal.media/ten.mp4' }, { probe }), {}, 'not priced by length: no probe');
+  assert.deepEqual(await measureMedia('topaz-upscale-precision', {}, { probe }), {});
+  assert.deepEqual(await measureMedia('topaz-upscale-precision', { video_url: 'https://v3.fal.media/broken.mp4' }, { probe: async () => { throw new Error('404'); } }), {}, 'failure falls back to the max assumption');
+  const ref = await measureMedia('seedance-2.5-reference', { video_files: ['https://v3.fal.media/four.mp4', 'https://v3.fal.media/ten.mp4'] }, { probe });
+  assert.equal(ref.inputVideoSeconds, 14.28, 'video inputs are summed');
+
+  const opts = await measureMedia('topaz-upscale-precision', { video_url: 'https://v3.fal.media/ten.mp4' }, { probe });
+  assert.equal(estimateCost('topaz-upscale-precision', {}, opts).usd, 0.6168, '10.28 s, not 60 s');
+  assert.equal(estimateCost('bytedance-upscale-video', {}, opts).usd, 0.2961);
 });

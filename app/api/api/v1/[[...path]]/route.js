@@ -1,11 +1,13 @@
+import fs from 'node:fs/promises';
 import { NextResponse } from 'next/server';
 import { createFalClient, ApiError } from '@fal-ai/client';
 import { getGatewayModel, toFalInput, extractOutputs, encodeRequestId, decodeRequestId, initiateFalUpload } from '@/lib/falGateway';
 import { parseUploadRequest, FAL_UPLOAD_HOSTS } from '@/lib/upload';
 import { beginJob, checkJob, jobAccepted, jobRejected, jobPolled } from '@/lib/library';
 import { kindForEndpoint } from '@/lib/library/kinds';
-import { registerMediaHosts } from '@/lib/library/copy';
+import { registerMediaHosts, allowedMediaUrl } from '@/lib/library/copy';
 import { estimateFalRequest } from '@/lib/spend/estimate';
+import { measureMedia } from '@/lib/spend/mediaLength';
 import { createHiggsfieldClient, isHiggsfieldConfigured, higgsfieldErrorResponse, HiggsfieldNotFoundError } from '@/lib/higgsfield/client';
 import {
     getHiggsfieldModel,
@@ -56,6 +58,9 @@ import {
     decodeRequestId as decodeTripoRequestId,
 } from '@/lib/tripo/models';
 import { getLibrary } from '@/lib/library';
+import { resolveMediaPath, contentTypeFor } from '@/lib/library/paths';
+import { TRIPO_TOOLS, TRIPO_ONLY_TOOLS, isTripoEndpoint } from '@/lib/tripo/models';
+import { resolveModelSource } from '@/lib/tripo/source';
 import { submitWithFallback } from '@/lib/backendFallback';
 
 // Our generation gateway. The studio client (packages/studio/src/muapi.js)
@@ -84,7 +89,8 @@ import { submitWithFallback } from '@/lib/backendFallback';
 //   endpointOf(id)        endpoint encoded in one of its ids (for jobs the library missed)
 //   configured()          credentials present?
 //   unavailable()         the 503 response when they aren't
-//   estimate(endpoint, payload)  -> { usd|null, basis, reason? } (may be async)
+//   estimate(endpoint, payload, opts)  -> { usd|null, basis, reason? } (may be async);
+//                                opts = measured input media ({ mediaSeconds, inputVideoSeconds })
 //   submit(endpoint, payload)    -> { request_id }
 //   poll(id)                     -> { status: 'processing'|'completed'|'failed', outputs?, error? } or null (unknown id)
 //   errorResponse(error)         -> NextResponse for a thrown backend error
@@ -122,9 +128,11 @@ const falBackend = {
     },
     ownsRequestId: (id) => decodeRequestId(id) !== null,
     endpointOf: (id) => decodeRequestId(id)?.model.endpoint ?? null,
+    // Meshy rigging (the auto-rig backup) needs a public URL of the model.
+    accepts: (endpoint, payload) => endpoint !== 'tripo-rig' || Boolean(payload?.model_url),
     configured: () => Boolean(process.env.FAL_KEY),
     unavailable: () => NextResponse.json({ error: 'FAL_KEY is not configured on the server' }, { status: 503 }),
-    estimate: (endpoint, payload) => estimateFalRequest(endpoint, payload),
+    estimate: (endpoint, payload, opts) => estimateFalRequest(endpoint, payload, opts),
     async submit(endpoint, payload) {
         const model = getGatewayModel(endpoint);
         const input = toFalInput(model, payload);
@@ -218,7 +226,7 @@ const bytePlusBackend = {
     endpointOf: (id) => decodeBytePlusRequestId(id)?.endpoint ?? null,
     configured: () => isBytePlusConfigured(),
     unavailable: () => NextResponse.json({ error: 'BYTEPLUS_API_KEY is not configured on the server' }, { status: 503 }),
-    estimate: (endpoint, payload) => estimateBytePlusSeedance(endpoint, payload),
+    estimate: (endpoint, payload, opts) => estimateBytePlusSeedance(endpoint, payload, opts),
     busy: () => !queuesWhenBusy() && !bytePlusSlots.available(),
     // Requests using BytePlus-only inputs (asset://…, BytePlus originals) stay here.
     pins: (payload) => requiresBytePlus(payload),
@@ -363,6 +371,39 @@ const bytePlusImageBackend = {
 const REPLICATE_WATCH_INTERVAL_MS = 10_000;
 const REPLICATE_WATCH_FOR_MS = 2 * 60 * 60 * 1000;
 
+// Replicate deletes outputs an hour after a prediction, but studios keep the
+// link they get back (history, "use as reference", hand-offs to other models).
+// So finished outputs are re-hosted on fal storage (free, long-lived, public)
+// once per request, and every poll and the library see the fal copies.
+const REHOST_KEEP_MS = 3 * 60 * 60 * 1000;
+const rehosted = new Map(); // request id -> Promise<string[]>
+
+async function rehostOnFal(urls) {
+    const fal = getFal();
+    if (!fal) return urls;
+    return Promise.all(urls.map(async (url, i) => {
+        if (!allowedMediaUrl(url, REPLICATE_MEDIA_HOSTS)) return url;
+        const res = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
+        const blob = await res.blob();
+        const name = new URL(url).pathname.split('/').pop() || `output-${i}`;
+        return fal.storage.upload(new File([blob], name, { type: blob.type || 'application/octet-stream' }));
+    }));
+}
+
+function rehostedOutputs(requestId, urls) {
+    if (!rehosted.has(requestId)) {
+        const job = rehostOnFal(urls).catch((error) => {
+            console.warn(`[replicate] could not re-host ${requestId} on fal: ${error.message}`);
+            rehosted.delete(requestId);
+            return urls;
+        });
+        rehosted.set(requestId, job);
+        setTimeout(() => rehosted.delete(requestId), REHOST_KEEP_MS).unref?.();
+    }
+    return rehosted.get(requestId);
+}
+
 const replicateBackend = {
     name: 'replicate',
     mediaHosts: REPLICATE_MEDIA_HOSTS,
@@ -376,7 +417,7 @@ const replicateBackend = {
     endpointOf: (id) => decodeReplicateRequestId(id)?.endpoint ?? null,
     configured: () => isReplicateConfigured(),
     unavailable: () => NextResponse.json({ error: 'REPLICATE_API_TOKEN is not configured on the server' }, { status: 503 }),
-    estimate: (endpoint, payload) => estimateReplicateRequest(endpoint, payload),
+    estimate: (endpoint, payload, opts) => estimateReplicateRequest(endpoint, payload, opts),
     fallbackOnError: true,
     async submit(endpoint, payload) {
         const { model, input } = toReplicateRequest(endpoint, payload);
@@ -388,12 +429,15 @@ const replicateBackend = {
     async poll(id) {
         const decoded = decodeReplicateRequestId(id);
         if (!decoded) return null;
+        let result;
         try {
-            return toReplicateStatus(await createReplicateClient().getPrediction(decoded.predictionId));
+            result = toReplicateStatus(await createReplicateClient().getPrediction(decoded.predictionId));
         } catch (error) {
             if (error instanceof ReplicateError && error.httpStatus === 404) return null;
             throw error;
         }
+        if (result.status === 'completed') result = { ...result, outputs: await rehostedOutputs(id, result.outputs) };
+        return result;
     },
     errorResponse(error) {
         const status = error instanceof ReplicateError ? error.httpStatus : 500;
@@ -437,8 +481,9 @@ const tripoBackend = {
     name: 'tripo',
     mediaHosts: TRIPO_MEDIA_HOSTS,
     model(endpoint) {
-        if (!TRIPO_ENDPOINTS.has(endpoint) || !isTripoConfigured()) return null;
+        if (!isTripoEndpoint(endpoint) || !isTripoConfigured()) return null;
         const model = getGatewayModel(endpoint);
+        if (TRIPO_TOOLS[endpoint]) return { name: TRIPO_TOOLS[endpoint].name, kind: 'model' };
         return model ? { name: model.name.replace(/\)$/, ', Tripo API)'), kind: 'model' } : null;
     },
     accepts: (endpoint, payload) => toTripoRequest(endpoint, payload) !== null,
@@ -446,7 +491,7 @@ const tripoBackend = {
     endpointOf: (id) => decodeTripoRequestId(id)?.endpoint ?? null,
     configured: () => isTripoConfigured(),
     unavailable: () => NextResponse.json({ error: 'TRIPO_API_KEY is not configured on the server' }, { status: 503 }),
-    estimate: (endpoint, payload) => estimateTripoRequest(endpoint, payload),
+    estimate: (endpoint, payload, opts) => estimateTripoRequest(endpoint, payload, opts),
     fallbackOnError: (error) => !(error instanceof TripoError && isContentPolicy(error.code)),
     async submit(endpoint, payload) {
         const { path, body } = toTripoRequest(endpoint, payload);
@@ -510,7 +555,42 @@ async function pollResult(id) {
     return NextResponse.json(result);
 }
 
+// Rig / animate / export / rig check work on an earlier model: resolve its
+// source_request_id into Tripo's input (and a public URL for the Meshy rigging
+// backup). Clients can't set tripo_input or model_url themselves.
+async function prepareTripoTool(endpoint, payload) {
+    const prepared = { ...payload };
+    delete prepared.tripo_input;
+    delete prepared.model_url;
+    const library = getLibrary();
+    const uploadLocal = isTripoConfigured()
+        ? async (output) => {
+            const file = resolveMediaPath(String(output.local_path).split('/'));
+            if (!file) throw Object.assign(new Error('The library copy of that model is missing'), { httpStatus: 400 });
+            return createTripoClient().uploadFile(await fs.readFile(file), file.split('/').pop(), contentTypeFor(output.local_path, output.content_type));
+        }
+        : null;
+    let source;
+    try {
+        source = await resolveModelSource(payload.source_request_id, { outputsFor: (id) => library.outputsForRequest(id), uploadLocal });
+    } catch (error) {
+        const status = error instanceof TripoError ? error.httpStatus : error.httpStatus || 400;
+        return { error: NextResponse.json({ error: error.message }, { status }) };
+    }
+    if (endpoint === 'tripo-animate') {
+        if (source.tripoTask?.endpoint !== 'tripo-rig') {
+            return { error: NextResponse.json({ error: 'Animations need a model rigged by Tripo: rig it first (Tripo rig, not the Meshy backup).' }, { status: 400 }) };
+        }
+        prepared.tripo_input = source.tripoTask.taskId;
+    } else {
+        prepared.tripo_input = source.tripoInput;
+    }
+    if (endpoint === 'tripo-rig' && source.publicUrl) prepared.model_url = source.publicUrl;
+    return { payload: prepared };
+}
+
 async function submit(endpoint, request) {
+    if (TRIPO_ONLY_TOOLS.has(endpoint) && !isTripoConfigured()) return tripoBackend.unavailable();
     if (!backendsForEndpoint(endpoint).length) return NextResponse.json({ error: `Unknown model endpoint: ${endpoint}` }, { status: 404 });
 
     let payload;
@@ -530,8 +610,16 @@ async function submit(endpoint, request) {
     if (BYTEPLUS_ENDPOINTS.has(endpoint) && requiresBytePlus(payload) && !isBytePlusConfigured()) {
         return NextResponse.json({ error: 'This request uses BytePlus-only inputs (asset://… or BytePlus originals); set BYTEPLUS_API_KEY to run it' }, { status: 503 });
     }
+    if (TRIPO_TOOLS[endpoint]) {
+        const prepared = await prepareTripoTool(endpoint, payload);
+        if (prepared.error) return prepared.error;
+        payload = prepared.payload;
+    }
     const candidates = backendsForEndpoint(endpoint).filter((b) => !b.accepts || b.accepts(endpoint, payload));
-    const response = await submitWithFallback(candidates, (backend) => submitTo(backend, endpoint, payload), {
+    if (!candidates.length) return NextResponse.json({ error: 'No backend can run this request as given (for auto-rig without Tripo, the model needs a public link).' }, { status: 400 });
+    // Models billed by input length are priced on the measured length, not the max.
+    const media = await measureMedia(endpoint, payload);
+    const response = await submitWithFallback(candidates, (backend) => submitTo(backend, endpoint, payload, media), {
         payload,
         busyResponse: (backend) => NextResponse.json({ error: `${backend.name} is already running its maximum number of jobs; this request uses inputs only ${backend.name} can read, so it can't move to another backend. Try again in a minute.` }, { status: 429 }),
         onFallback: (backend, next, error) => console.warn(`[gateway] ${backend.name} refused ${endpoint} (${error?.message}); falling back to ${next.name}`),
@@ -542,14 +630,14 @@ async function submit(endpoint, request) {
 // One submit attempt on one backend -> { ok, response, error? }. Only a backend
 // that threw on submit returns ok: false (fallback-eligible); spend-cap refusals
 // and missing configuration are final answers.
-async function submitTo(backend, endpoint, payload) {
+async function submitTo(backend, endpoint, payload, media = {}) {
     const info = backend.model(endpoint);
     const final = (response) => ({ ok: true, response });
     // Spend check first: a refused request never reaches the backend (402),
     // even when the backend isn't configured.
     let estimate;
     try {
-        estimate = await backend.estimate(endpoint, payload);
+        estimate = await backend.estimate(endpoint, payload, media);
     } catch (error) {
         estimate = { usd: null, basis: 'unknown', reason: `estimate failed: ${error.message}` };
     }

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { ImageStudio, VideoStudio, ClippingStudio, LipSyncStudio, RecastStudio, CinemaStudio, AudioStudio, MarketingStudio, AiInfluencerStudio, PresetsStudio, StoryboardStudio, BatchStudio, LibraryStudio, ThreeDStudio } from 'studio';
+import { ImageStudio, VideoStudio, ClippingStudio, LipSyncStudio, RecastStudio, CinemaStudio, AudioStudio, MarketingStudio, AiInfluencerStudio, PresetsStudio, StoryboardStudio, BatchStudio, LibraryStudio, ThreeDStudio, useHandoffNavigation } from 'studio';
 
 // Vibe Motion, Workflows, Agents, Design Agent and Explore Apps ran on
 // MuAPI's own servers and are not wired to our gateway yet, so they are not mounted.
@@ -384,6 +384,11 @@ export default function StandaloneShell() {
     window.history.pushState(null, '', `/studio/${tabId}`);
     setActiveTab(tabId);
   };
+
+  // A studio handed media to another one (packages/studio/src/handoff.js).
+  useHandoffNavigation((tabId) => {
+    if (TABS.find(t => t.id === tabId)) handleTabChange(tabId);
+  });
 
   const handleTabClick = (e, tabId) => {
     if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {

@@ -17,3 +17,4 @@ export { default as LibraryStudio } from './components/LibraryStudio';
 // Vibe Motion, Workflow, Agent, Design Agent, Apps and MCP CLI studios
 // depend on MuAPI-hosted services and are not exported until they run on our backend.
 export * from './muapi';
+export { sendToStudio, useHandoff, useHandoffNavigation } from './handoff';

@@ -3,14 +3,17 @@
 // 3D studio: text or image to a textured 3D model (GLB) with Tripo P2 or H3.1,
 // shown in an in-browser viewer. The gateway runs these on Tripo's own API
 // when TRIPO_API_KEY is set and on fal otherwise (same price); finished models
-// and their preview renders are copied to the Library. Rigging and animation
-// come next (docs/3d-tab-plan.md, phase 2).
+// and their preview renders are copied to the Library. A finished model can be
+// rigged, animated and exported (ThreeDNextSteps); each step is a new job here.
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { generate3D, uploadFile, resumeRequest } from "../muapi.js";
+import { generate3D, run3DTool, uploadFile, resumeRequest } from "../muapi.js";
 import { threeDModels } from "../models.js";
 import { estimateCost } from "../pricing.js";
+import { listLibrary } from "../library/client.js";
 import ModelViewer from "./ModelViewer.jsx";
+import ThreeDNextSteps from "./ThreeDNextSteps.jsx";
+import { isViewableModel } from "../threeD.js";
 
 const PERSIST_KEY = "hg_3d_studio_jobs";
 const MAX_JOBS = 30;
@@ -39,6 +42,23 @@ function loadJobs() {
   } catch {
     return [];
   }
+}
+
+// The library's own copies of a job's outputs ({ model, preview } local URLs),
+// once the server has saved them. Provider links can't always be shown in the
+// viewer: Tripo's file host sends no CORS header, so the browser refuses them.
+async function localCopies(requestId, { tries = 30, waitMs = 2000 } = {}) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      const { items = [] } = await listLibrary({ limit: 24 });
+      const mine = items.filter((it) => it.requestId === requestId);
+      const model = mine.find((it) => it.kind === "model");
+      if (model?.localUrl) return { model: model.localUrl, preview: mine.find((it) => it.kind === "image")?.localUrl || null };
+      if (model && model.copyStatus !== "pending" && model.copyStatus !== "copying") return null;
+    } catch { /* library unavailable: fall back to the provider link */ }
+    await new Promise((r) => setTimeout(r, waitMs));
+  }
+  return null;
 }
 
 function saveJobs(jobs) {
@@ -95,13 +115,18 @@ export default function ThreeDStudio({ apiKey, onGenerationComplete, onGeneratio
     });
   }, []);
 
-  const finish = useCallback((job, result) => {
-    const [modelUrl, previewUrl] = result.outputs || [result.url];
-    if (!modelUrl) {
+  const finish = useCallback(async (job, result) => {
+    const [remoteModel, remotePreview] = result.outputs || [result.url];
+    if (!remoteModel) {
       updateJob(job.id, { status: "failed", error: "No model file came back" });
       return;
     }
-    updateJob(job.id, { status: "done", modelUrl, previewUrl: previewUrl || null });
+    updateJob(job.id, { status: "saving" });
+    const local = job.requestId ? await localCopies(job.requestId) : null;
+    const modelUrl = local?.model || remoteModel;
+    // Rigs, animations and exports have no render of their own: keep the parent's.
+    const previewUrl = local?.preview || remotePreview || job.previewUrl || null;
+    updateJob(job.id, { status: "done", modelUrl, previewUrl, remoteModelUrl: remoteModel });
     onGenerationComplete?.({ type: "3d", url: modelUrl, model: job.modelName, prompt: job.prompt });
   }, [updateJob, onGenerationComplete]);
 
@@ -118,10 +143,13 @@ export default function ThreeDStudio({ apiKey, onGenerationComplete, onGeneratio
     setJobs(saved);
     setSelectedId(saved.find((j) => j.status === "done")?.id || null);
     for (const job of saved) {
-      if (job.status === "running" && job.requestId) {
+      if ((job.status === "running" || job.status === "saving") && job.requestId) {
         resumeRequest(job.requestId, 600).then((r) => finish(job, r)).catch((e) => fail(job, e));
       } else if (job.status === "running") {
         updateJob(job.id, { status: "failed", error: "Interrupted before the request was accepted" });
+      } else if (job.status === "done" && job.requestId && !String(job.modelUrl).startsWith("/")) {
+        // Finished before the library copy existed: switch to the local copy.
+        localCopies(job.requestId, { tries: 1 }).then((local) => local && updateJob(job.id, { modelUrl: local.model, previewUrl: local.preview || job.previewUrl, remoteModelUrl: job.modelUrl }));
       }
     }
   }, [finish, fail, updateJob]);
@@ -165,20 +193,51 @@ export default function ThreeDStudio({ apiKey, onGenerationComplete, onGeneratio
       return next;
     });
     setSelectedId(job.id);
+    let requestId = null;
     generate3D(apiKey, {
       model: model.id,
       ...params,
       prompt: job.prompt,
       negative_prompt: mode === "text" ? negative.trim() : "",
       image_url: job.imageUrl,
-      onRequestId: (requestId) => updateJob(job.id, { requestId }),
+      onRequestId: (id) => { requestId = id; updateJob(job.id, { requestId: id }); },
     })
-      .then((r) => finish(job, r))
+      .then((r) => finish({ ...job, requestId }, r))
+      .catch((e) => fail(job, e));
+  };
+
+  // A rig / animation / export of the selected model, as a new job.
+  const runTool = (endpoint, label, payload, extra = {}) => {
+    const source = jobs.find((j) => j.id === selectedId);
+    if (!source?.requestId) return;
+    const job = {
+      id: newId(),
+      kind: extra.kind,
+      parentId: source.id,
+      model: endpoint,
+      modelName: label,
+      prompt: source.prompt,
+      imageUrl: source.imageUrl,
+      previewUrl: source.previewUrl || null,
+      rigType: extra.rigType || source.rigType || null,
+      estimate: extra.estimate ?? null,
+      status: "running",
+      startedAt: Date.now(),
+    };
+    setJobs((list) => {
+      const next = [job, ...list].slice(0, MAX_JOBS);
+      saveJobs(next);
+      return next;
+    });
+    setSelectedId(job.id);
+    let requestId = null;
+    run3DTool(apiKey, endpoint, { source_request_id: source.requestId, ...payload }, (id) => { requestId = id; updateJob(job.id, { requestId: id }); })
+      .then((r) => finish({ ...job, requestId }, r))
       .catch((e) => fail(job, e));
   };
 
   const selected = jobs.find((j) => j.id === selectedId) || null;
-  const running = jobs.filter((j) => j.status === "running").length;
+  const running = jobs.filter((j) => j.status === "running" || j.status === "saving").length;
 
   return (
     <div className="h-full w-full flex flex-col lg:flex-row bg-[#050505] text-white overflow-hidden">
@@ -280,25 +339,37 @@ export default function ThreeDStudio({ apiKey, onGenerationComplete, onGeneratio
       {/* Viewer + history */}
       <main className="flex-1 min-w-0 flex flex-col">
         <div className="flex-1 min-h-[320px] relative bg-[radial-gradient(ellipse_at_center,rgba(34,211,238,0.06),transparent_70%)]">
-          {selected?.status === "done" ? (
-            <ModelViewer src={selected.modelUrl} poster={selected.previewUrl} alt={selected.prompt || selected.modelName} className="absolute inset-0" />
-          ) : selected?.status === "running" ? (
+          {selected?.status === "done" && !isViewableModel(selected.modelUrl) ? (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">
+              {selected.previewUrl && <img src={selected.previewUrl} alt="" className="max-h-[45%] object-contain opacity-60" />}
+              <p className="text-[12px] text-white/60">{selected.modelName} is ready. This format opens in Blender, Unity or Unreal, not in the browser.</p>
+              <a href={selected.modelUrl} download className={BTN_PRIMARY}>Download {String(selected.modelUrl).split(/[?#]/)[0].split(".").pop().toUpperCase()}</a>
+            </div>
+          ) : selected?.status === "done" ? (
+            <ModelViewer src={selected.modelUrl} alt={selected.prompt || selected.modelName} className="absolute inset-0" />
+          ) : selected?.status === "running" || selected?.status === "saving" ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-white/50 text-xs">
               <div className="w-6 h-6 rounded-full border-2 border-[#22d3ee]/30 border-t-[#22d3ee] animate-spin" />
-              Building the model with {selected.modelName}…
+              {selected.status === "saving" ? "Saving the model to the Library…" : `Building the model with ${selected.modelName}…`}
             </div>
           ) : selected?.status === "failed" ? (
             <div className="absolute inset-0 flex items-center justify-center px-8 text-center text-[12px] text-red-200/80">{selected.error}</div>
           ) : (
             <div className="absolute inset-0 flex items-center justify-center text-[12px] text-white/30">Your models appear here. Drag to orbit, scroll to zoom.</div>
           )}
-          {selected?.status === "done" && (
+          {selected?.status === "done" && isViewableModel(selected.modelUrl) && (
             <div className="absolute top-3 right-3 flex gap-2">
               <a href={selected.modelUrl} download className={BTN_GHOST}>Download GLB</a>
               {selected.previewUrl && <a href={selected.previewUrl} target="_blank" rel="noreferrer" className={BTN_GHOST}>Preview image</a>}
             </div>
           )}
         </div>
+
+        {selected?.status === "done" && selected.requestId && (
+          <div className="shrink-0 border-t border-white/[0.06] p-3">
+            <ThreeDNextSteps apiKey={apiKey} job={selected} onRun={runTool} />
+          </div>
+        )}
 
         <div className="shrink-0 border-t border-white/[0.06] p-3">
           <div className="flex items-center justify-between mb-2">
@@ -327,7 +398,7 @@ export default function ThreeDStudio({ apiKey, onGenerationComplete, onGeneratio
                     )}
                   </div>
                   <div className="px-1.5 py-1 text-[9px] text-white/50 truncate">
-                    {job.status === "running" ? "Building…" : job.status === "failed" ? "Failed" : job.modelName.replace(/ \(.*\)$/, "")}
+                    {job.status === "running" ? "Building…" : job.status === "saving" ? "Saving…" : job.status === "failed" ? "Failed" : job.modelName.replace(/ \(.*\)$/, "")}
                   </div>
                 </button>
               ))}

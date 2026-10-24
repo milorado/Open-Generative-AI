@@ -18,6 +18,11 @@ import {
   promptMediaButtonClassName,
 } from "./prompt/PromptComposer.jsx";
 import StudioHeroCards from "./StudioHeroCards.jsx";
+import CinemaLookPanel from "./CinemaLookPanel.jsx";
+import { gatewayModels } from "../models.js";
+import { estimateCost } from "../pricing.js";
+import { sendToStudio, useHandoff } from "../handoff.js";
+import { lookPhrases, CINEMA_MODELS, TAKE_LETTERS, MAX_TAKES, closestAspect } from "../cinema/look.js";
 
 // ─── Constants (inlined from promptUtils) ───────────────────────────────────
 
@@ -96,6 +101,8 @@ function buildNanoBananaPrompt(
   lens,
   focalLength,
   aperture,
+  look = {},
+  hasReference = false,
 ) {
   const cameraDesc = CAMERA_MAP[camera] || camera;
   const lensDesc = LENS_MAP[lens] || lens;
@@ -112,10 +119,12 @@ function buildNanoBananaPrompt(
     `using a ${lensDesc} at ${focalLength}mm ${perspective ? `(${perspective})` : ""}`,
     `aperture ${aperture}`,
     depthEffect,
-    "cinematic lighting",
+    ...lookPhrases(look),
+    look.light ? "" : "cinematic lighting",
     "natural color science",
     "high dynamic range",
     qualityTags.join(", "),
+    hasReference ? "keep the subject from the reference image exactly as it is" : "",
   ];
   return parts.filter((p) => p && p.trim() !== "").join(", ");
 }
@@ -490,14 +499,19 @@ export default function CinemaStudio({
   const PERSIST_KEY = "hg_cinema_studio_persistent";
 
   // ── Settings state ──
-  const [settings, setSettings] = useState({
+  const DEFAULT_SETTINGS = {
     prompt: "",
     aspect_ratio: "16:9",
     camera: CAMERAS[0],
     lens: LENSES[0],
     focal: 35,
     aperture: "f/1.4",
-  });
+    model: CINEMA_MODELS[0].id,
+    takes: 1,
+    look: {},
+  };
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [isLookOpen, setIsLookOpen] = useState(false);
   const [resolution, setResolution] = useState("2K");
 
   // ── UI state ──
@@ -519,6 +533,8 @@ export default function CinemaStudio({
   const [openDropdown, setOpenDropdown] = useState(null); // 'ar' | 'res' | null
   const arBtnRef = useRef(null);
   const resBtnRef = useRef(null);
+  const modelBtnRef = useRef(null);
+  const takesBtnRef = useRef(null);
 
   // ── Textarea auto-grow ──
   const textareaRef = useRef(null);
@@ -555,7 +571,7 @@ export default function CinemaStudio({
       const stored = localStorage.getItem(PERSIST_KEY);
       if (stored) {
         const data = JSON.parse(stored);
-        if (data.settings) setSettings(data.settings);
+        if (data.settings) setSettings({ ...DEFAULT_SETTINGS, ...data.settings, look: data.settings.look || {} });
         if (data.resolution) setResolution(data.resolution);
         if (data.internalHistory) setInternalHistory(data.internalHistory);
         if (data.uploadedImage) setUploadedImage(data.uploadedImage);
@@ -595,79 +611,103 @@ export default function CinemaStudio({
   const formatSummaryValue = () =>
     `${settings.lens}, ${settings.focal}mm, ${settings.aperture}`;
 
-  // ── Textarea auto-height ──
+  // ── Model, aspect, cost ──
+  const cinemaModel = CINEMA_MODELS.find((m) => m.id === settings.model) || CINEMA_MODELS[0];
+  const canReference = Boolean(cinemaModel.edit);
+  const usesReference = Boolean(uploadedImage && canReference);
+  const shotEndpoint = usesReference ? cinemaModel.edit : cinemaModel.id;
+  const shotModelInfo = gatewayModels[shotEndpoint];
+  const supportsResolution = Boolean(shotModelInfo?.inputs?.resolution);
+  const effectiveAspect = closestAspect(settings.aspect_ratio, shotModelInfo?.inputs?.aspect_ratio?.enum || []);
+  const takes = Math.min(MAX_TAKES, Math.max(1, Number(settings.takes) || 1));
+  const perTake = estimateCost(shotEndpoint, {
+    resolution: supportsResolution ? resolution.toLowerCase() : undefined,
+    images_list: usesReference ? [uploadedImage] : [],
+  }).usd;
+  const shotCost = perTake == null ? null : Math.round(perTake * takes * 100) / 100;
+
+  // Another studio sent a still: use it as the reference image.
+  useHandoff("cinema", (payload) => {
+    if (payload.imageUrl) setUploadedImage(payload.imageUrl);
+    if (payload.prompt) setSettings((prev) => ({ ...prev, prompt: payload.prompt }));
+  });
+
   // ── Generate ──
+  // One take: an image request with the shot's frozen settings. Returns a
+  // history entry; a failure comes back as an entry too, so it can be retried.
+  const runTake = useCallback(async (shot, take) => {
+    const at = Date.now() + TAKE_LETTERS.indexOf(take);
+    try {
+      const res = await generateImage(apiKey, {
+        model: shot.endpoint,
+        prompt: shot.finalPrompt,
+        aspect_ratio: shot.aspect,
+        ...(shot.resolution ? { resolution: shot.resolution } : {}),
+        images_list: shot.reference ? [shot.reference] : [],
+      });
+      if (!res?.url) throw new Error("No image returned");
+      return { url: res.url, timestamp: at, shotId: shot.id, take, settings: shot.settings };
+    } catch (e) {
+      return { failed: true, error: e.message?.slice(0, 160) || "Failed", timestamp: at, shotId: shot.id, take, settings: shot.settings, shot };
+    }
+  }, [apiKey]);
+
+  const recordTakes = useCallback((entries, { replace } = {}) => {
+    if (historyItems == null) {
+      setInternalHistory((prev) => {
+        const kept = replace ? prev.filter((e) => !(e.shotId === replace.shotId && e.take === replace.take)) : prev;
+        return [...entries, ...kept].slice(0, 80);
+      });
+    }
+    const first = entries.find((e) => !e.failed);
+    if (first) setCanvasUrl(first.url);
+    for (const e of entries) {
+      if (e.failed) onGenerationError?.(`Take ${e.take} failed: ${e.error}`);
+      else onGenerationComplete?.({ url: e.url, model: e.settings?.endpoint, prompt: e.settings?.prompt, type: "cinema" });
+    }
+  }, [historyItems, onGenerationComplete, onGenerationError]);
+
   const handleGenerate = useCallback(async () => {
     const basePrompt = settings.prompt.trim();
     if (!basePrompt || isGenerating) return;
 
     setIsGenerating(true);
-
-    const finalPrompt = buildNanoBananaPrompt(
-      basePrompt,
-      settings.camera,
-      settings.lens,
-      settings.focal,
-      settings.aperture,
-    );
-
-    try {
-      const res = await generateImage(apiKey, {
-        model: uploadedImage ? "nano-banana-pro-edit" : "nano-banana-pro",
-        prompt: finalPrompt,
+    const shot = {
+      id: `shot-${Date.now().toString(36)}`,
+      endpoint: shotEndpoint,
+      aspect: effectiveAspect,
+      resolution: supportsResolution ? resolution.toLowerCase() : null,
+      reference: usesReference ? uploadedImage : null,
+      finalPrompt: buildNanoBananaPrompt(basePrompt, settings.camera, settings.lens, settings.focal, settings.aperture, settings.look, usesReference),
+      settings: {
+        prompt: basePrompt,
+        camera: settings.camera,
+        lens: settings.lens,
+        focal: settings.focal,
+        aperture: settings.aperture,
         aspect_ratio: settings.aspect_ratio,
-        resolution: resolution.toLowerCase(),
-        negative_prompt: "blurry, low quality, distortion, bad composition",
-        images_list: uploadedImage ? [uploadedImage] : [],
-      });
-
-      if (res && res.url) {
-        const entry = {
-          url: res.url,
-          timestamp: Date.now(),
-          settings: {
-            prompt: basePrompt,
-            camera: settings.camera,
-            lens: settings.lens,
-            focal: settings.focal,
-            aperture: settings.aperture,
-            aspect_ratio: settings.aspect_ratio,
-            resolution,
-          },
-        };
-
-        // Only update internal history if not using prop-driven history
-        if (historyItems == null) {
-          setInternalHistory((prev) => [entry, ...prev].slice(0, 50));
-        }
-
-        setCanvasUrl(res.url);
-
-        if (onGenerationComplete) {
-          onGenerationComplete({
-            url: res.url,
-            model: "nano-banana-pro",
-            prompt: basePrompt,
-            type: "cinema",
-          });
-        }
-      } else {
-        throw new Error("No data returned");
-      }
-    } catch (e) {
-      console.error(e);
-      onGenerationError?.(e.message?.slice(0, 120) || "Cinema generation failed");
+        resolution,
+        model: settings.model,
+        endpoint: shotEndpoint,
+        look: settings.look,
+      },
+    };
+    try {
+      recordTakes(await Promise.all(TAKE_LETTERS.slice(0, takes).map((take) => runTake(shot, take))));
     } finally {
       setIsGenerating(false);
     }
-  }, [
-    settings,
-    resolution,
-    apiKey,
-    isGenerating,
-    onGenerationComplete,
-    historyItems,
-  ]);
+  }, [settings, resolution, isGenerating, takes, shotEndpoint, effectiveAspect, supportsResolution, usesReference, uploadedImage, runTake, recordTakes]);
+
+  const retryTake = useCallback(async (entry) => {
+    if (!entry?.shot || isGenerating) return;
+    setIsGenerating(true);
+    try {
+      recordTakes([await runTake(entry.shot, entry.take)], { replace: entry });
+    } finally {
+      setIsGenerating(false);
+    }
+  }, [isGenerating, runTake, recordTakes]);
 
   // ── Regenerate ──
   const handleRegenerate = useCallback(() => {
@@ -724,6 +764,8 @@ export default function CinemaStudio({
         aperture: entry.settings.aperture ?? prev.aperture,
         aspect_ratio: entry.settings.aspect_ratio ?? prev.aspect_ratio,
         prompt: entry.settings.prompt ?? prev.prompt,
+        model: entry.settings.model ?? prev.model,
+        look: entry.settings.look ?? prev.look,
       }));
       if (entry.settings.resolution) setResolution(entry.settings.resolution);
 
@@ -751,13 +793,32 @@ export default function CinemaStudio({
               <div
                 key={entry.timestamp ?? idx}
                 className="relative group rounded-lg overflow-hidden border border-white/10 bg-[#0a0a0a] shadow-xl hover:border-[#22d3ee]/50 transition-all duration-300 flex flex-col cursor-pointer"
-                onClick={() => loadHistoryItem(entry, idx)}
+                onClick={() => !entry.failed && loadHistoryItem(entry, idx)}
               >
-                <img
-                  src={entry.url}
-                  alt={`History item ${idx + 1}`}
-                  className="w-full aspect-[4/3] object-cover bg-black/40"
-                />
+                {entry.failed ? (
+                  <div className="w-full aspect-[4/3] bg-red-500/[0.04] flex flex-col items-center justify-center gap-2 px-4 text-center">
+                    <span className="text-[11px] text-red-200/80 line-clamp-3">Take {entry.take} failed: {entry.error}</span>
+                    <button
+                      type="button"
+                      disabled={isGenerating || !entry.shot}
+                      onClick={(e) => { e.stopPropagation(); retryTake(entry); }}
+                      className="px-3 py-1 rounded-lg text-xs font-semibold text-black bg-[#22d3ee] disabled:opacity-40"
+                    >
+                      Retry take {entry.take}
+                    </button>
+                  </div>
+                ) : (
+                  <img
+                    src={entry.url}
+                    alt={`History item ${idx + 1}`}
+                    className="w-full aspect-[4/3] object-cover bg-black/40"
+                  />
+                )}
+                {entry.take && (
+                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/70 border border-white/10 text-[10px] font-bold text-white/80">
+                    Take {entry.take}
+                  </span>
+                )}
                 
                 {/* Overlay actions */}
                 <div className="absolute top-2 right-2 flex flex-col gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -860,8 +921,30 @@ export default function CinemaStudio({
                       {entry.settings?.camera && (
                         <span className="text-[10px] text-white/40">{entry.settings.camera}</span>
                       )}
+                      {entry.settings?.model && (
+                        <span className="text-[10px] text-white/40">· {CINEMA_MODELS.find((m) => m.id === entry.settings.model)?.label || entry.settings.model}</span>
+                      )}
                     </div>
                   </div>
+                  {!entry.failed && (
+                    <div className="flex items-center flex-wrap gap-1">
+                      {[
+                        ["Use as ref", "Use this still as the reference for the next shot", () => setUploadedImage(entry.url)],
+                        ["Animate", "Open in Video Studio as the first frame", () => sendToStudio("video", { imageUrl: entry.url, prompt: entry.settings?.prompt })],
+                        ["Swap into video", "Use as the character in Body Swap", () => sendToStudio("body-swap", { imageUrl: entry.url, imageName: `Cinema take ${entry.take || ""}`.trim() })],
+                      ].map(([label, title, action]) => (
+                        <button
+                          key={label}
+                          type="button"
+                          title={title}
+                          onClick={(e) => { e.stopPropagation(); action(); }}
+                          className="px-2 py-0.5 bg-white/5 hover:bg-[#22d3ee]/20 hover:text-[#22d3ee] rounded text-[10px] font-medium text-white/70 border border-white/10"
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
@@ -989,7 +1072,7 @@ export default function CinemaStudio({
                   }
                 >
                   <PromptAspectRatioIcon />
-                  {settings.aspect_ratio}
+                  {effectiveAspect}{effectiveAspect !== settings.aspect_ratio ? "*" : ""}
                 </button>
                 {openDropdown === "ar" && (
                   <Dropdown
@@ -1006,7 +1089,7 @@ export default function CinemaStudio({
               </div>
 
               {/* Resolution Button */}
-              <div className="relative">
+              {supportsResolution && <div className="relative">
                 <button
                   ref={resBtnRef}
                   className={promptControlClassName({
@@ -1028,6 +1111,68 @@ export default function CinemaStudio({
                     onSelect={setResolution}
                     triggerRef={resBtnRef}
                     onClose={() => setOpenDropdown(null)}
+                  />
+                )}
+              </div>}
+
+              {/* Model */}
+              <div className="relative">
+                <button
+                  ref={modelBtnRef}
+                  className={promptControlClassName({ active: openDropdown === "model", className: "text-xs font-semibold" })}
+                  onClick={() => setOpenDropdown((d) => (d === "model" ? null : "model"))}
+                  title={cinemaModel.hint}
+                >
+                  {cinemaModel.label}
+                </button>
+                {openDropdown === "model" && (
+                  <Dropdown
+                    title="Model"
+                    items={CINEMA_MODELS.map((m) => m.label)}
+                    selected={cinemaModel.label}
+                    onSelect={(label) => setSettings((prev) => ({ ...prev, model: CINEMA_MODELS.find((m) => m.label === label)?.id || prev.model }))}
+                    triggerRef={modelBtnRef}
+                    onClose={() => setOpenDropdown(null)}
+                  />
+                )}
+              </div>
+
+              {/* Takes */}
+              <div className="relative">
+                <button
+                  ref={takesBtnRef}
+                  className={promptControlClassName({ active: openDropdown === "takes", className: "text-xs font-semibold" })}
+                  onClick={() => setOpenDropdown((d) => (d === "takes" ? null : "takes"))}
+                  title="Shoot several takes (A–D) of the same shot at once"
+                >
+                  {takes} take{takes > 1 ? "s" : ""}
+                </button>
+                {openDropdown === "takes" && (
+                  <Dropdown
+                    title="Takes per shot"
+                    items={TAKE_LETTERS.map((_, i) => `${i + 1}`)}
+                    selected={`${takes}`}
+                    onSelect={(n) => setSettings((prev) => ({ ...prev, takes: Number(n) }))}
+                    triggerRef={takesBtnRef}
+                    onClose={() => setOpenDropdown(null)}
+                  />
+                )}
+              </div>
+
+              {/* Look */}
+              <div className="relative">
+                <button
+                  className={promptControlClassName({ active: isLookOpen, className: "text-xs font-semibold" })}
+                  onClick={() => setIsLookOpen((v) => !v)}
+                  title="Shot size, light, film stock, genre look, colour grade and palette"
+                >
+                  Look{(() => { const n = ["shot", "light", "film", "look", "grade"].filter((k) => settings.look?.[k]).length + (settings.look?.palette?.length ? 1 : 0); return n ? ` · ${n}` : ""; })()}
+                </button>
+                {isLookOpen && (
+                  <CinemaLookPanel
+                    look={settings.look || {}}
+                    onChange={(look) => setSettings((prev) => ({ ...prev, look }))}
+                    onClose={() => setIsLookOpen(false)}
                   />
                 )}
               </div>
@@ -1054,11 +1199,11 @@ export default function CinemaStudio({
               {isGenerating ? (
                 <>
                   <span className="animate-spin inline-block text-black">◌</span>
-                  <span>Generating...</span>
+                  <span>Shooting{takes > 1 ? ` ${takes} takes` : ""}…</span>
                 </>
               ) : (
                 <>
-                  <span>Shoot ✦ 10</span>
+                  <span>Shoot{takes > 1 ? ` ${takes}` : ""}{shotCost != null ? ` · $${shotCost.toFixed(2)}` : ""}</span>
                 </>
               )}
             </PromptAction>

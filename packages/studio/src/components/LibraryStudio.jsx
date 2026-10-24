@@ -15,6 +15,7 @@ import {
   downloadUrl,
 } from "../library/client.js";
 import ModelViewer from "./ModelViewer.jsx";
+import { isViewableModel } from "../threeD.js";
 
 // Library Studio: every output of every gateway job, from every studio and
 // device (server-side, app/api/library), with filters, favorites, tags, a
@@ -395,9 +396,15 @@ function Viewer({ item, onClose, onChange, onDeleted, onComplete, onError }) {
               className="max-w-full max-h-[60vh] lg:max-h-[85vh] object-contain"
             />
           )}
-          {item.kind === "model" && (
+          {item.kind === "model" && isViewableModel(item.url) && (
             <div className="w-full h-[60vh] lg:h-[85vh]">
               <ModelViewer src={item.url} alt={item.title || item.prompt || "3D model"} className="w-full h-full" />
+            </div>
+          )}
+          {item.kind === "model" && !isViewableModel(item.url) && (
+            <div className="w-full p-6 flex flex-col items-center gap-3 text-center text-[#22d3ee]/70">
+              <CubeGlyph />
+              <p className="text-[12px] text-white/60 max-w-xs">{String(item.url).split(/[?#]/)[0].split(".").pop().toUpperCase()} file: open it in Blender, Unity or Unreal. Use Download below.</p>
             </div>
           )}
           {item.kind === "audio" && (

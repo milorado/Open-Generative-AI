@@ -1,7 +1,11 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { processRecast, uploadFile } from "../muapi.js";
+import { processRecast, uploadFile, videoTool, generateImage } from "../muapi.js";
+import { useHandoff, sendToStudio } from "../handoff.js";
+import { maxInputSeconds, aspectDiffers, formatSeconds, anchorPrompt, ANCHOR_MODEL, ANCHOR_RESOLUTION } from "../videoParts.js";
+import CompareSlider from "./CompareSlider.jsx";
+import TrimPanel from "./TrimPanel.jsx";
 import {
   recastModels,
   getRecastModelById,
@@ -437,6 +441,16 @@ export default function RecastStudio({
   // ── Character Orientation ─────────────────────────────────────────────────
   const [characterOrientation, setCharacterOrientation] = useState("image");
 
+  // ── First-frame anchor, source info, trim, compare ────────────────────────
+  // Anchor: put the character into the source's first frame with an image
+  // edit, then swap from that frame (locks face and outfit early).
+  const [anchorOn, setAnchorOn] = useState(true);
+  const [stage, setStage] = useState("");
+  const [videoMeta, setVideoMeta] = useState(null); // { duration, width, height }
+  const [showTrim, setShowTrim] = useState(false);
+  const [compare, setCompare] = useState(null); // { before, after }
+  const [fittingId, setFittingId] = useState(null);
+
   // ── Assets Library ────────────────────────────────────────────────────────
   const [assetVideos, setAssetVideos] = useState(() => {
     if (typeof window !== "undefined") {
@@ -504,6 +518,7 @@ export default function RecastStudio({
         if (data.selectedModelId) setSelectedModelId(data.selectedModelId);
         if (data.selectedAspectRatio) setSelectedAspectRatio(data.selectedAspectRatio);
         if (data.characterOrientation) setCharacterOrientation(data.characterOrientation);
+        if (typeof data.anchorOn === "boolean") setAnchorOn(data.anchorOn);
         if (data.videoUrl) {
           setVideoUrl(data.videoUrl);
           setVideoState(UPLOAD_STATE.READY);
@@ -560,6 +575,7 @@ export default function RecastStudio({
             selectedModelId,
             selectedAspectRatio,
             characterOrientation,
+            anchorOn,
             videoUrl,
             videoName,
             imageUrl,
@@ -577,6 +593,7 @@ export default function RecastStudio({
     selectedModelId,
     selectedAspectRatio,
     characterOrientation,
+    anchorOn,
     videoUrl,
     videoName,
     imageUrl,
@@ -590,6 +607,36 @@ export default function RecastStudio({
   const aspectOptions = getAspectRatiosForRecastModel(selectedModelId);
   const showAspect = aspectOptions.length > 0;
   const showPrompt = !!selectedModel?.hasPrompt;
+  // Kling motion control takes character_orientation (image: ≤10 s, video: ≤30 s).
+  const takesOrientation = (selectedModel?.fal?.fields || []).includes("character_orientation");
+  const maxSeconds = maxInputSeconds(selectedModel?.endpoint, { characterOrientation: takesOrientation ? characterOrientation : undefined });
+  const tooLong = Boolean(videoMeta?.duration && maxSeconds && videoMeta.duration > maxSeconds + 0.05);
+
+  // Length and size of the source video (free server-side probe).
+  useEffect(() => {
+    setVideoMeta(null);
+    setShowTrim(false);
+    if (!videoUrl || !/^https:\/\//.test(videoUrl)) return undefined;
+    let live = true;
+    videoTool("probe", { url: videoUrl })
+      .then((meta) => live && setVideoMeta(meta))
+      .catch(() => {});
+    return () => { live = false; };
+  }, [videoUrl]);
+
+  // Media sent from another studio ("Swap a character into this").
+  useHandoff("body-swap", (payload) => {
+    if (payload.videoUrl) {
+      setVideoUrl(payload.videoUrl);
+      setVideoName(payload.videoName || "From another studio");
+      setVideoState(UPLOAD_STATE.READY);
+    }
+    if (payload.imageUrl) {
+      setImageUrl(payload.imageUrl);
+      setImageName(payload.imageName || "From another studio");
+      setImageState(UPLOAD_STATE.READY);
+    }
+  });
 
   // ── Upload handlers ─────────────────────────────────────────────────────────
   const handleVideoPick = useCallback(
@@ -708,25 +755,57 @@ export default function RecastStudio({
       alert("Please upload a character image first.");
       return;
     }
+    if (tooLong) {
+      setShowTrim(true);
+      return;
+    }
 
     setIsGenerating(true);
     setGenerateError(null);
 
     try {
+      // 1. First-frame anchor (optional). Any failure falls back to the plain image.
+      let characterImage = imageUrl;
+      let anchorUrl = null;
+      if (anchorOn) {
+        try {
+          setStage("Grabbing the first frame…");
+          const frame = await videoTool("frame", { url: videoUrl, at: 0 });
+          setStage("Placing your character in it…");
+          const anchor = await generateImage(apiKey, {
+            model: ANCHOR_MODEL,
+            prompt: anchorPrompt(prompt),
+            images_list: [frame.url, imageUrl],
+            aspect_ratio: "auto",
+            resolution: ANCHOR_RESOLUTION,
+          });
+          if (anchor?.url) {
+            anchorUrl = anchor.url;
+            characterImage = anchor.url;
+          }
+        } catch (anchorError) {
+          console.warn("[RecastStudio] anchor skipped:", anchorError);
+        }
+      }
+
+      // 2. The swap itself.
+      setStage("Swapping…");
       const params = {
         model: selectedModelId,
         video_url: videoUrl,
-        image_url: imageUrl,
+        image_url: characterImage,
       };
       if (showAspect) params.aspect_ratio = selectedAspectRatio;
       if (prompt && selectedModel?.hasPrompt) params.prompt = prompt;
-      if (selectedModelId === "kling-v3.0-pro-recast") {
-        params.character_orientation = characterOrientation;
-      }
+      if (takesOrientation) params.character_orientation = characterOrientation;
 
       const res = await processRecast(apiKey, params);
 
       if (!res?.url) throw new Error("No video URL returned by API");
+
+      // 3. Does the result keep the source's shape? (free probe)
+      let resultMeta = null;
+      try { resultMeta = await videoTool("probe", { url: res.url }); } catch { /* not critical */ }
 
       const genId = res.id || Date.now().toString();
       const entry = {
@@ -735,6 +814,11 @@ export default function RecastStudio({
         prompt,
         model: selectedModel?.name || selectedModelId,
         timestamp: new Date().toISOString(),
+        sourceUrl: videoUrl,
+        characterUrl: imageUrl,
+        anchorUrl,
+        sourceMeta: videoMeta ? { width: videoMeta.width, height: videoMeta.height } : null,
+        resultMeta: resultMeta ? { width: resultMeta.width, height: resultMeta.height } : null,
       };
 
       if (!historyItems) addToInternalHistory(entry);
@@ -763,6 +847,30 @@ export default function RecastStudio({
       onGenerationError?.(e.message?.slice(0, 120) || "Body swap generation failed");
     } finally {
       setIsGenerating(false);
+      setStage("");
+    }
+  };
+
+  // Resize a result to the source's exact width × height (free, ffmpeg); the
+  // fitted copy becomes a new result and is saved in the Library.
+  const matchSourceShape = async (entry) => {
+    if (!entry?.sourceMeta) return;
+    setFittingId(entry.id);
+    try {
+      const fit = await videoTool("fit", { url: entry.url, width: entry.sourceMeta.width, height: entry.sourceMeta.height, mode: "cover", label: entry.model });
+      const fitted = {
+        ...entry,
+        id: `${entry.id}-fit`,
+        url: fit.url,
+        resultMeta: { width: fit.width, height: fit.height },
+        fitted: true,
+        timestamp: new Date().toISOString(),
+      };
+      if (!historyItems) addToInternalHistory(fitted);
+    } catch (e) {
+      onGenerationError?.(`Match source shape failed: ${e.message?.slice(0, 100)}`);
+    } finally {
+      setFittingId(null);
     }
   };
 
@@ -875,6 +983,49 @@ export default function RecastStudio({
                         Copy Prompt
                       </button>
                     )}
+                  </div>
+                  {/* Compare / anchor / shape / upscale */}
+                  <div className="flex items-center flex-wrap gap-1">
+                    {entry.sourceUrl && (
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); setCompare({ before: entry.sourceUrl, after: entry.url }); }}
+                        className="px-2 py-0.5 bg-white/5 hover:bg-primary/20 hover:text-primary rounded text-[10px] font-medium text-white/70 border border-white/10"
+                      >
+                        Compare
+                      </button>
+                    )}
+                    {entry.anchorUrl && (
+                      <button
+                        type="button"
+                        title="The first frame the swap started from"
+                        onClick={(e) => { e.stopPropagation(); setFullscreenUrl(entry.anchorUrl); }}
+                        className="flex items-center gap-1 px-1.5 py-0.5 bg-white/5 hover:bg-primary/20 rounded text-[10px] font-medium text-white/70 border border-white/10"
+                      >
+                        <img src={entry.anchorUrl} alt="" className="w-4 h-4 rounded-sm object-cover" />
+                        Anchor
+                      </button>
+                    )}
+                    {!entry.fitted && aspectDiffers(entry.sourceMeta, entry.resultMeta) && (
+                      <button
+                        type="button"
+                        disabled={fittingId === entry.id}
+                        title={`Result is ${entry.resultMeta.width}×${entry.resultMeta.height}; the source is ${entry.sourceMeta.width}×${entry.sourceMeta.height}. Free.`}
+                        onClick={(e) => { e.stopPropagation(); matchSourceShape(entry); }}
+                        className="px-2 py-0.5 bg-amber-400/10 hover:bg-amber-400/20 rounded text-[10px] font-medium text-amber-200 border border-amber-300/20 disabled:opacity-50"
+                      >
+                        {fittingId === entry.id ? "Fitting…" : "Match source shape"}
+                      </button>
+                    )}
+                    {entry.fitted && <span className="text-[10px] text-white/40">Fitted to source</span>}
+                    <button
+                      type="button"
+                      title="Open in Video Studio's upscaler"
+                      onClick={(e) => { e.stopPropagation(); sendToStudio("video", { videoUrl: entry.url, model: "bytedance-upscale-video", name: "Body swap result" }); }}
+                      className="px-2 py-0.5 bg-white/5 hover:bg-primary/20 hover:text-primary rounded text-[10px] font-medium text-white/70 border border-white/10"
+                    >
+                      Upscale
+                    </button>
                   </div>
                 </div>
               </div>
@@ -1020,7 +1171,7 @@ export default function RecastStudio({
               )}
 
               {/* Character Orientation selector */}
-              {selectedModelId === "kling-v3.0-pro-recast" && (
+              {takesOrientation && (
                 <div className="relative">
                   <button
                     ref={orientationBtnRef}
@@ -1056,6 +1207,31 @@ export default function RecastStudio({
                   />
                 </div>
               )}
+
+              {/* First-frame anchor toggle */}
+              <button
+                type="button"
+                onClick={() => setAnchorOn((v) => !v)}
+                title="Put the character into the video's first frame first (image edit, about $0.04), then swap from it. Locks face and outfit early."
+                className={promptControlClassName({ active: anchorOn })}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${anchorOn ? "bg-[#22d3ee]" : "bg-white/30"}`} />
+                <span className="text-xs font-semibold">Anchor {anchorOn ? "on" : "off"}</span>
+              </button>
+
+              {/* Source length vs the model's limit */}
+              {videoMeta?.duration ? (
+                <button
+                  type="button"
+                  onClick={() => setShowTrim((v) => !v)}
+                  title={maxSeconds ? `This model takes up to ${formatSeconds(maxSeconds)}` : "Trim the video"}
+                  className={promptControlClassName({ active: showTrim })}
+                >
+                  <span className={`text-xs font-semibold ${tooLong ? "text-amber-300" : ""}`}>
+                    {formatSeconds(videoMeta.duration)}{tooLong ? ` · trim to ≤${formatSeconds(maxSeconds)}` : " · trim"}
+                  </span>
+                </button>
+              ) : null}
 
               {/* Assets Library selector */}
               <div className="relative">
@@ -1127,7 +1303,7 @@ export default function RecastStudio({
               {isGenerating ? (
                 <>
                   <span className="animate-spin inline-block text-black">◌</span>{" "}
-                  Swapping...
+                  {stage || "Swapping..."}
                 </>
               ) : generateError ? (
                 `Error: ${generateError}`
@@ -1137,6 +1313,26 @@ export default function RecastStudio({
             </PromptAction>
           </PromptFooter>
       </PromptComposer>
+
+      {/* ── TRIM PANEL ── */}
+      {showTrim && videoUrl && videoMeta?.duration ? (
+        <div className="absolute bottom-40 left-1/2 -translate-x-1/2 z-40 w-[min(28rem,calc(100%-2rem))]">
+          <TrimPanel
+            videoUrl={videoUrl}
+            duration={videoMeta.duration}
+            maxSeconds={maxSeconds || 15}
+            onClose={() => setShowTrim(false)}
+            onTrimmed={(part) => {
+              setVideoUrl(part.url);
+              setVideoName(`${videoName || "video"} (part)`);
+              setVideoState(UPLOAD_STATE.READY);
+              setShowTrim(false);
+            }}
+          />
+        </div>
+      ) : null}
+
+      {compare && <CompareSlider before={compare.before} after={compare.after} onClose={() => setCompare(null)} />}
 
       {/* ── FULLSCREEN MEDIA MODAL ── */}
       {fullscreenUrl && (
