@@ -1,4 +1,5 @@
 import { retryDelay, newIdempotencyKey } from './runGuard.js';
+import { referenceSwapPrompt, referenceSwapDuration } from './videoParts.js';
 import { getModelById, getVideoModelById, getI2IModelById, getI2VModelById, getV2VModelById, getRecastModelById, getLipSyncModelById, getAudioModelById, translateModels, threeDModels } from './models.js';
 
 // Copies the model's own catalog inputs (voice, captions, language, ...) from
@@ -320,7 +321,12 @@ export async function processRecast(apiKey, params) {
     if (modelInfo?.imageField && params.image_url) {
         payload[modelInfo.imageField] = params.image_url;
     }
-    if (modelInfo?.hasPrompt && params.prompt) {
+    if (modelInfo?.referenceSwap) {
+        // Reference-to-video models get the swap instruction (plus any direction)
+        // and an output as long as the source.
+        payload.prompt = referenceSwapPrompt(params.prompt);
+        payload.duration = referenceSwapDuration(params.source_seconds);
+    } else if (modelInfo?.hasPrompt && params.prompt) {
         payload.prompt = params.prompt;
     }
     if (params.aspect_ratio) {

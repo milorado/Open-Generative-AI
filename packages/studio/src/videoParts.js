@@ -22,6 +22,24 @@ export function aspectDiffers(a, b, tolerance = 0.02) {
 
 export const formatSeconds = (s) => (Number.isFinite(s) ? `${Math.round(s * 10) / 10}s` : "—");
 
+// MiniMax H3 used as a swap (reference-to-video): the prompt names the inputs
+// the way H3 expects (Video 1, Image 1), and the output is as long as the
+// source, rounded up to H3's 5–15 s range.
+export const REFERENCE_SWAP_SECONDS = { min: 5, max: 15 };
+export function referenceSwapDuration(sourceSeconds) {
+  const s = Math.ceil(Number(sourceSeconds) - 0.05);
+  if (!Number.isFinite(s)) return REFERENCE_SWAP_SECONDS.min;
+  return Math.min(REFERENCE_SWAP_SECONDS.max, Math.max(REFERENCE_SWAP_SECONDS.min, s));
+}
+export function referenceSwapPrompt(direction = "") {
+  const extra = String(direction || "").trim();
+  return [
+    "Replace the main person in Video 1 with the person from Image 1: the same face, hair, skin tone, body shape and full outfit as Image 1.",
+    "Keep everything else from Video 1 exactly: every movement and its timing, the camera move and framing, the background, the lighting and the other people and objects. Add nothing and remove nothing.",
+    extra ? `Also: ${extra}` : "",
+  ].filter(Boolean).join(" ");
+}
+
 // First-frame anchor for character swaps (the Openjutsu / Genjutsu technique):
 // an image-edit model puts the character into the source's first frame, and the
 // video model starts from that frame, which locks face and outfit early.

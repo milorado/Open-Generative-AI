@@ -63,3 +63,28 @@ test('video tools validate trims and build ffmpeg arguments', () => {
   assert.match(fitFilter(1280, 720, 'contain').vf, /decrease.*pad=1280:720/);
   assert.throws(() => fitFilter(8000, 720), /16–4096/);
 });
+
+test('MiniMax H3 reference swap: lists, prompt, duration and price', async () => {
+  const { toFalInput, getGatewayModel } = await import('../lib/falGateway.js');
+  const { referenceSwapPrompt, referenceSwapDuration } = await import('../packages/studio/src/videoParts.js');
+  const { estimateCost } = await import('../packages/studio/src/pricing.js');
+  const model = getGatewayModel('minimax-h3-swap');
+  const input = toFalInput(model, { video_url: 'https://a/v.mp4', image_url: 'https://a/i.png', prompt: referenceSwapPrompt('keep the glasses'), duration: 5 });
+  assert.deepEqual(input, {
+    resolution: '768P',
+    aspect_ratio: 'adaptive',
+    prompt: input.prompt,
+    reference_video_urls: ['https://a/v.mp4'],
+    reference_image_urls: ['https://a/i.png'],
+    duration: 5,
+  });
+  assert.match(input.prompt, /Video 1.*Image 1.*Also: keep the glasses$/s);
+  assert.equal(referenceSwapDuration(4.8), 5, 'shorter sources get the 5 s minimum');
+  assert.equal(referenceSwapDuration(7.2), 8, 'rounded up');
+  assert.equal(referenceSwapDuration(7.02), 7, 'within 0.05 s of a whole second is not rounded up');
+  assert.equal(referenceSwapDuration(40), 15, 'H3 makes at most 15 s');
+  assert.equal(referenceSwapDuration(undefined), 5);
+  assert.equal(maxInputSeconds('minimax-h3-swap'), 15);
+  assert.equal(estimateCost('minimax-h3-swap', { duration: 5 }).usd, 0.3, '768p: $0.06/s');
+  assert.equal(estimateCost('minimax-h3-swap', { duration: 10, resolution: '2K' }).usd, 1.3);
+});

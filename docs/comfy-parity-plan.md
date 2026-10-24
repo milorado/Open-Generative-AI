@@ -3,9 +3,11 @@
 Comfy's competition page (comfy.org/open-source-higgsfield, closes 30 October 2026)
 shows three apps: Cinematic Studio, Re-shoot and Openjutsu. Their code is in
 Comfy-Org/ComfyUI_frontend `apps/website` under GPL-3.0, so we take ideas only
-and copy no code. Re-shoot and Openjutsu run on MiniMax H3, whose licence excludes
-the US, the EU, the UK and South Korea, so we build the same results on models
-we can use.
+and copy no code. Re-shoot and Openjutsu run on MiniMax H3. H3's open-weight
+licence excludes running the weights in the US, the EU, the UK and South Korea.
+That doesn't touch us: we are in Canada, and we call fal's hosted H3 API, which
+fal's terms cover. (Correction: an earlier version of this doc said we skip H3
+because of its licence.)
 
 ## Built (quick wins, 24 October 2026)
 
@@ -85,7 +87,36 @@ There are two ways to get it, and both work in this stack.
   | --- | --- |
   | Kling 3 motion control | Standard for drafts, Pro for finals |
   | Wan 2.2 Animate replace | Keeps the background |
+  | MiniMax H3 (reference swap) | Body Swap model `minimax-h3-swap`, the same model Openjutsu uses. Video 1 = source, Image 1 = the anchored frame; $0.06/s at 768p |
   | Seedance 2.5 reference on BytePlus | Prompt "replace the person in Video 1 with Image 1"; trusted-face path for AI characters |
 
-  The open clone costs about $0.07–0.30 per second, against Genjutsu's $0.32–1.63.
-  We skip MiniMax H3 because of its licence.
+  The open clone costs about $0.06–0.30 per second, against Genjutsu's $0.32–1.63.
+
+### MiniMax H3 as a swap model (added 24 October 2026)
+
+- fal endpoint `minimax/h3/reference-to-video`. There is no dedicated swap
+  endpoint; the swap is a prompt over the reference inputs. `referenceSwapPrompt()`
+  in `videoParts.js` writes it, naming the inputs the way H3 expects (Video 1,
+  Image 1). Anything typed in Body Swap's prompt box is appended as "Also: …".
+- Inputs: the source clip goes to `reference_video_urls` (2–15 s each, 15 s
+  total). The character goes to `reference_image_urls`: the anchored first frame
+  when Anchor is on, the raw image when it is off. Defaults: `768P`, `adaptive`
+  aspect.
+- Output length is the source length rounded up into H3's 5–15 s range
+  (`referenceSwapDuration`). It is billed on that length: $0.05/s at 480p, $0.06 at
+  768p, $0.13 at 2K, $0.16 at 4K. 2K and 4K are upscales of the 768p base, so
+  768p plus our own upscaler is the better buy.
+- Comfy's Openjutsu adds SAM masks so only the person changes. We send no mask.
+- Live test, 24 October 2026: a 5 s CPR clip (1920×1080, no audio), with the
+  anchored lifeguard frame from Cinema take A, at 768p. It cost $0.30 (the anchor
+  was reused through Resume) and was done 43 s after submit. The output is 1344×768,
+  5.2 s, 24 fps, and **with generated audio**. Against Kling 3 Standard motion
+  control on the same inputs:
+  - H3 kept the source's camera push-in, the patient on the floor and the
+    interlocked CPR hands. Kling held a wide, static frame with no patient visible.
+  - Identity held in both.
+  - For full-scene swaps like this, H3 is the better first try; Kling is the backup.
+  - After this test H3 became Body Swap's default model. A saved choice from
+    before still wins until it is changed in the picker.
+  - H3 replaces the sound, so use "Original audio" when the source has sound you
+    want to keep.

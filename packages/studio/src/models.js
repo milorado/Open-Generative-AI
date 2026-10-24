@@ -545,7 +545,29 @@ export const translateModels = [
 // ─── Recast / Body Swap models ───────────────────────────────────────────────
 // Source video (the performance / motion) + character image (the new identity)
 // → a video of the new character performing the source video's motion.
+// The first entry is Body Swap's default.
 export const recastModels = [
+  {
+    // A general reference-to-video model used as a swap: Video 1 = the source,
+    // Image 1 = the character (the anchored first frame when Anchor is on).
+    // The prompt is built by referenceSwapPrompt(); output length follows the source.
+    id: 'minimax-h3-swap',
+    name: 'MiniMax H3 (reference swap)',
+    endpoint: 'minimax-h3-swap',
+    family: 'minimax',
+    videoField: 'video_url',
+    imageField: 'image_url',
+    hasPrompt: true,
+    referenceSwap: true,
+    description: 'MiniMax H3 told to replace the person in your video with your character. 768p, 2–15 s source.',
+    fal: {
+      id: 'minimax/h3/reference-to-video',
+      fields: ['prompt', 'reference_image_urls', 'reference_video_urls', 'duration', 'resolution', 'aspect_ratio'],
+      images: 'reference_image_urls',
+      videos: 'reference_video_urls',
+      defaults: { resolution: '768P', aspect_ratio: 'adaptive' },
+    },
+  },
   {
     id: 'kling-v3-pro-motion-control',
     name: 'Kling 3 Pro Motion Control',

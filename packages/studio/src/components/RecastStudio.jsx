@@ -5,7 +5,7 @@ import { processRecast, uploadFile, videoTool, generateImage, resumeRequest, can
 import { useLeaveGuard, newIdempotencyKey, savePendingRun, loadPendingRun, clearPendingRun } from "../runGuard.js";
 import { costRange, addRanges, formatCostRange } from "../pricing.js";
 import { useHandoff, sendToStudio } from "../handoff.js";
-import { maxInputSeconds, aspectDiffers, formatSeconds, anchorPrompt, ANCHOR_MODEL, ANCHOR_RESOLUTION } from "../videoParts.js";
+import { maxInputSeconds, aspectDiffers, formatSeconds, anchorPrompt, referenceSwapDuration, ANCHOR_MODEL, ANCHOR_RESOLUTION } from "../videoParts.js";
 import CompareSlider from "./CompareSlider.jsx";
 import TrimPanel from "./TrimPanel.jsx";
 import {
@@ -622,7 +622,13 @@ export default function RecastStudio({
 
   // Price shown on the button: the swap (on the measured length) plus the anchor.
   const swapCost = formatCostRange(addRanges(
-    costRange(selectedModel?.endpoint, takesOrientation ? { character_orientation: characterOrientation } : {}, { mediaSeconds: videoMeta?.duration }),
+    costRange(
+      selectedModel?.endpoint,
+      selectedModel?.referenceSwap
+        ? { duration: referenceSwapDuration(videoMeta?.duration) }
+        : takesOrientation ? { character_orientation: characterOrientation } : {},
+      { mediaSeconds: videoMeta?.duration },
+    ),
     anchorOn ? costRange(ANCHOR_MODEL, { resolution: ANCHOR_RESOLUTION, images_list: ["frame", "character"] }) : null,
   ));
 
@@ -801,6 +807,7 @@ export default function RecastStudio({
         characterOrientation: takesOrientation ? characterOrientation : null,
         anchorOn,
         sourceMeta: videoMeta ? { width: videoMeta.width, height: videoMeta.height, hasAudio: videoMeta.hasAudio } : null,
+        sourceSeconds: videoMeta?.duration ?? null,
       },
       anchorKey: newIdempotencyKey(),
       swapKey: newIdempotencyKey(),
@@ -872,6 +879,7 @@ export default function RecastStudio({
         if (inputs.aspectRatio) params.aspect_ratio = inputs.aspectRatio;
         if (inputs.prompt && model?.hasPrompt) params.prompt = inputs.prompt;
         if (inputs.characterOrientation) params.character_orientation = inputs.characterOrientation;
+        if (inputs.sourceSeconds) params.source_seconds = inputs.sourceSeconds;
         res = await processRecast(apiKey, params);
       }
 

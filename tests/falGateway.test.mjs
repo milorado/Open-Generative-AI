@@ -18,7 +18,10 @@ test('every catalog input reaches a field the fal model accepts', () => {
         }
         for (const field of [model.imageField, model.lastImageField, model.videoField]) {
             if (!field || field === 'images_list') continue;
-            assert.ok(model.fal.fields.includes(field), `${model.id}: ${field} is dropped`);
+            // A single image/video can go into a list field instead (fal.images / fal.videos).
+            const target = field === model.imageField && model.fal.images ? model.fal.images
+                : field === model.videoField && model.fal.videos ? model.fal.videos : field;
+            assert.ok(model.fal.fields.includes(target), `${model.id}: ${field} is dropped`);
         }
         if (model.imageField === 'images_list') assert.ok(model.fal.images, `${model.id}: images_list has no target`);
         if (model.hasPrompt) assert.ok(model.fal.fields.includes(falFieldFor(model, 'prompt')), `${model.id}: prompt is dropped`);
