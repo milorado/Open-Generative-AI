@@ -303,7 +303,6 @@ test('Seedream trusted-face requests are text-only with the 1.5K size for the ra
         model: 'dola-seedream-5-0-pro-260628',
         prompt: 'portrait of an invented paramedic',
         size: '1152x2048',
-        sequential_image_generation: 'disabled',
         response_format: 'url',
         watermark: false,
     });
