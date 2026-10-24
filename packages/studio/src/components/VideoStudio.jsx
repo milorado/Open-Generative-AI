@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { generateVideo, generateI2V, processV2V, uploadFile } from "../muapi.js";
+import { generateVideo, generateI2V, processV2V, uploadFile, videoTool } from "../muapi.js";
+import { useLeaveGuard } from "../runGuard.js";
+import { costRange, formatCostRange } from "../pricing.js";
 import { useHandoff } from "../handoff.js";
 import CompareSlider from "./CompareSlider.jsx";
 import DrawModal from "./DrawModal.jsx";
@@ -366,6 +368,8 @@ export default function VideoStudio({
   const [generateError, setGenerateError] = useState(null);
   const [fullscreenUrl, setFullscreenUrl] = useState(null);
   const [compare, setCompare] = useState(null); // { before, after } for v2v results
+  const [audioBusyId, setAudioBusyId] = useState(null);
+  const [sourceSeconds, setSourceSeconds] = useState(null); // v2v source length, for the price
   const [canvasUrl, setCanvasUrl] = useState(null);
   const [canvasModel, setCanvasModel] = useState(null);
   const [showCanvas, setShowCanvas] = useState(false);
@@ -428,6 +432,32 @@ export default function VideoStudio({
     () => getCurrentModels().find((m) => m.id === selectedModel),
     [getCurrentModels, selectedModel],
   );
+
+  // Price on the Generate button: the range across the backends that can run
+  // the request as it is set up now (v2v models priced on the source's length).
+  const costLabel = (() => {
+    const model = getCurrentModel();
+    const endpoint = model?.endpoint || selectedModel;
+    if (v2vMode) return formatCostRange(costRange(endpoint, {}, { mediaSeconds: sourceSeconds ?? undefined }));
+    const params = { aspect_ratio: selectedAr };
+    if (getCurrentDurations(selectedModel).length > 0) params.duration = selectedDuration;
+    if (getCurrentResolutions(selectedModel).length > 0) params.resolution = selectedResolution;
+    if (selectedQuality) params.quality = selectedQuality;
+    if (imageMode && uploadedImageUrls.length > 0) params.images_list = uploadedImageUrls;
+    return formatCostRange(costRange(endpoint, params));
+  })();
+
+  useEffect(() => {
+    setSourceSeconds(null);
+    if (!v2vMode || !uploadedVideoUrl || !/^https:\/\//.test(uploadedVideoUrl)) return undefined;
+    let live = true;
+    videoTool("probe", { url: uploadedVideoUrl })
+      .then((meta) => live && setSourceSeconds(meta.duration))
+      .catch(() => {});
+    return () => { live = false; };
+  }, [v2vMode, uploadedVideoUrl]);
+
+  useLeaveGuard(generating);
 
   const isMotionControlSelection = useCallback(
     (modelId, isV2v) => {
@@ -1317,6 +1347,28 @@ export default function VideoStudio({
                         ⇆
                       </button>
                     )}
+                    {entry.sourceUrl && !entry.withSourceAudio && (
+                      <button
+                        type="button"
+                        title="Put the source video's sound back on this result (free)"
+                        disabled={audioBusyId === entry.id}
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          setAudioBusyId(entry.id);
+                          try {
+                            const out = await videoTool("remux", { url: entry.url, audioFrom: entry.sourceUrl, label: entry.model });
+                            addToLocalHistory({ ...entry, id: `${entry.id}-audio`, url: out.url, withSourceAudio: true, timestamp: new Date().toISOString() });
+                          } catch (err) {
+                            onGenerationError?.(`Keep original audio failed: ${err.message?.slice(0, 100)}`);
+                          } finally {
+                            setAudioBusyId(null);
+                          }
+                        }}
+                        className="p-2 bg-black/60 backdrop-blur-md rounded-full text-white hover:bg-primary hover:text-black transition-all border border-white/10 text-[10px] font-bold leading-none disabled:opacity-50"
+                      >
+                        {audioBusyId === entry.id ? "…" : "♪"}
+                      </button>
+                    )}
                     <button
                       type="button"
                       title="Fullscreen"
@@ -1999,7 +2051,10 @@ export default function VideoStudio({
                 `Error: ${generateError}`
               ) : (
                 <>
-                  <span>Generate</span>
+                  <span className="flex flex-col items-center leading-tight">
+                    <span>Generate</span>
+                    {costLabel && <span className="text-[11px] font-medium opacity-70 whitespace-nowrap">{costLabel}</span>}
+                  </span>
                 </>
               )}
             </PromptAction>

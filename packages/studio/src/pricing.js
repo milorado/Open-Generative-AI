@@ -623,3 +623,43 @@ export function estimateBytePlusSeedance(endpoint, params = {}, opts = {}) {
   if (notes.length) basis += ` (${notes.join('; ')})`;
   return { usd, basis };
 }
+
+// ── Price ranges for the Generate buttons ─────────────────────────────────────
+// The gateway picks the backend at submit time (cheapest configured first, fal
+// as the fallback), so the studio shows the range across every backend that
+// prices the request. `capped` = a length had to be assumed at the model's
+// maximum, so the real price is at most `high`.
+
+const ESTIMATORS = [estimateCost, estimateReplicate, estimateTripo, estimateBytePlusSeedance];
+
+/** { low, high, capped } across backends, or null when nothing prices it. */
+export function costRange(endpoint, params = {}, opts = {}) {
+  const usds = [];
+  let capped = false;
+  for (const estimate of ESTIMATORS) {
+    const e = estimate(endpoint, params, opts);
+    if (e.usd === null || e.usd === undefined) continue;
+    usds.push(e.usd);
+    if (/assumed (max|\d+s \(max\))|length unknown/.test(e.basis)) capped = true;
+  }
+  if (!usds.length) return null;
+  return { low: Math.min(...usds), high: Math.max(...usds), capped };
+}
+
+/** Sum of ranges (e.g. an anchor image plus the swap); null parts are skipped. */
+export function addRanges(...ranges) {
+  const known = ranges.filter(Boolean);
+  if (!known.length) return null;
+  return known.reduce((a, b) => ({ low: round(a.low + b.low), high: round(a.high + b.high), capped: a.capped || b.capped }));
+}
+
+const usdLabel = (usd) => (usd > 0 && usd < 0.01 ? '<$0.01' : `$${usd.toFixed(2)}`);
+
+/** "$0.35", "$0.35–$0.63", "≤ $1.26" or "" for a costRange() result. */
+export function formatCostRange(range) {
+  if (!range) return '';
+  if (range.capped) return `≤ ${usdLabel(range.high)}`;
+  const low = usdLabel(range.low);
+  const high = usdLabel(range.high);
+  return low === high ? low : `${low}–${high}`;
+}

@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { processRecast, uploadFile, videoTool, generateImage } from "../muapi.js";
+import { processRecast, uploadFile, videoTool, generateImage, resumeRequest, cancelRequest } from "../muapi.js";
+import { useLeaveGuard, newIdempotencyKey, savePendingRun, loadPendingRun, clearPendingRun } from "../runGuard.js";
+import { costRange, addRanges, formatCostRange } from "../pricing.js";
 import { useHandoff, sendToStudio } from "../handoff.js";
 import { maxInputSeconds, aspectDiffers, formatSeconds, anchorPrompt, ANCHOR_MODEL, ANCHOR_RESOLUTION } from "../videoParts.js";
 import CompareSlider from "./CompareSlider.jsx";
@@ -407,6 +409,8 @@ const ImageIcon = ({
 // ---------------------------------------------------------------------------
 // Main component
 // ---------------------------------------------------------------------------
+const RUN_KEY = "hg_recast_pending_run_v1";
+
 export default function RecastStudio({
   apiKey,
   onGenerationComplete,
@@ -450,6 +454,10 @@ export default function RecastStudio({
   const [showTrim, setShowTrim] = useState(false);
   const [compare, setCompare] = useState(null); // { before, after }
   const [fittingId, setFittingId] = useState(null);
+  // A swap chain cut short by a reload (saved after each step; see runGuard.js).
+  const [interrupted, setInterrupted] = useState(null);
+  const [swapRequestId, setSwapRequestId] = useState(null);
+  const [cancelNote, setCancelNote] = useState(null);
 
   // ── Assets Library ────────────────────────────────────────────────────────
   const [assetVideos, setAssetVideos] = useState(() => {
@@ -612,6 +620,27 @@ export default function RecastStudio({
   const maxSeconds = maxInputSeconds(selectedModel?.endpoint, { characterOrientation: takesOrientation ? characterOrientation : undefined });
   const tooLong = Boolean(videoMeta?.duration && maxSeconds && videoMeta.duration > maxSeconds + 0.05);
 
+  // Price shown on the button: the swap (on the measured length) plus the anchor.
+  const swapCost = formatCostRange(addRanges(
+    costRange(selectedModel?.endpoint, takesOrientation ? { character_orientation: characterOrientation } : {}, { mediaSeconds: videoMeta?.duration }),
+    anchorOn ? costRange(ANCHOR_MODEL, { resolution: ANCHOR_RESOLUTION, images_list: ["frame", "character"] }) : null,
+  ));
+
+  useLeaveGuard(isGenerating);
+
+  // A run interrupted by a reload: resume it if the swap was already sent
+  // (nothing new to pay), otherwise offer to.
+  const checkedPendingRun = useRef(false);
+  useEffect(() => {
+    if (checkedPendingRun.current) return; // once, even under StrictMode's double effects
+    checkedPendingRun.current = true;
+    const run = loadPendingRun(RUN_KEY);
+    if (!run?.inputs) return;
+    if (run.swapRequestId) executeRun(run);
+    else setInterrupted(run);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Length and size of the source video (free server-side probe).
   useEffect(() => {
     setVideoMeta(null);
@@ -760,46 +789,91 @@ export default function RecastStudio({
       return;
     }
 
+    clearPendingRun(RUN_KEY);
+    executeRun(savePendingRun(RUN_KEY, {
+      startedAt: Date.now(),
+      inputs: {
+        videoUrl,
+        imageUrl,
+        prompt,
+        modelId: selectedModelId,
+        aspectRatio: showAspect ? selectedAspectRatio : null,
+        characterOrientation: takesOrientation ? characterOrientation : null,
+        anchorOn,
+        sourceMeta: videoMeta ? { width: videoMeta.width, height: videoMeta.height, hasAudio: videoMeta.hasAudio } : null,
+      },
+      anchorKey: newIdempotencyKey(),
+      swapKey: newIdempotencyKey(),
+    }) || { inputs: { videoUrl, imageUrl, prompt, modelId: selectedModelId, anchorOn } });
+  };
+
+  // Runs (or resumes) one swap chain: frame → anchor → swap → probe. Progress
+  // is saved after each step, and each paid submit reuses its idempotency key,
+  // so a resumed run never pays for a step twice.
+  const executeRun = async (initial) => {
+    let run = initial;
+    const save = (patch) => { run = savePendingRun(RUN_KEY, patch) || { ...run, ...patch }; };
+    const { inputs } = run;
+    const model = getRecastModelById(inputs.modelId);
+    setInterrupted(null);
     setIsGenerating(true);
     setGenerateError(null);
+    setCancelNote(null);
 
     try {
       // 1. First-frame anchor (optional). Any failure falls back to the plain image.
-      let characterImage = imageUrl;
-      let anchorUrl = null;
-      if (anchorOn) {
+      let anchorUrl = run.anchorUrl || null;
+      if (inputs.anchorOn && !anchorUrl && !run.anchorSkipped) {
         try {
-          setStage("Grabbing the first frame…");
-          const frame = await videoTool("frame", { url: videoUrl, at: 0 });
           setStage("Placing your character in it…");
-          const anchor = await generateImage(apiKey, {
-            model: ANCHOR_MODEL,
-            prompt: anchorPrompt(prompt),
-            images_list: [frame.url, imageUrl],
-            aspect_ratio: "auto",
-            resolution: ANCHOR_RESOLUTION,
-          });
+          let anchor;
+          if (run.anchorRequestId) {
+            anchor = await resumeRequest(run.anchorRequestId, 150);
+          } else {
+            if (!run.frameUrl) {
+              setStage("Grabbing the first frame…");
+              save({ frameUrl: (await videoTool("frame", { url: inputs.videoUrl, at: 0 })).url });
+              setStage("Placing your character in it…");
+            }
+            anchor = await generateImage(apiKey, {
+              model: ANCHOR_MODEL,
+              prompt: anchorPrompt(inputs.prompt),
+              images_list: [run.frameUrl, inputs.imageUrl],
+              aspect_ratio: "auto",
+              resolution: ANCHOR_RESOLUTION,
+              idempotencyKey: run.anchorKey,
+              onRequestId: (id) => save({ anchorRequestId: id }),
+            });
+          }
           if (anchor?.url) {
             anchorUrl = anchor.url;
-            characterImage = anchor.url;
+            save({ anchorUrl });
           }
         } catch (anchorError) {
           console.warn("[RecastStudio] anchor skipped:", anchorError);
+          save({ anchorSkipped: true });
         }
       }
 
       // 2. The swap itself.
       setStage("Swapping…");
-      const params = {
-        model: selectedModelId,
-        video_url: videoUrl,
-        image_url: characterImage,
-      };
-      if (showAspect) params.aspect_ratio = selectedAspectRatio;
-      if (prompt && selectedModel?.hasPrompt) params.prompt = prompt;
-      if (takesOrientation) params.character_orientation = characterOrientation;
-
-      const res = await processRecast(apiKey, params);
+      let res;
+      if (run.swapRequestId) {
+        setSwapRequestId(run.swapRequestId);
+        res = await resumeRequest(run.swapRequestId);
+      } else {
+        const params = {
+          model: inputs.modelId,
+          video_url: inputs.videoUrl,
+          image_url: anchorUrl || inputs.imageUrl,
+          idempotencyKey: run.swapKey,
+          onRequestId: (id) => { save({ swapRequestId: id }); setSwapRequestId(id); },
+        };
+        if (inputs.aspectRatio) params.aspect_ratio = inputs.aspectRatio;
+        if (inputs.prompt && model?.hasPrompt) params.prompt = inputs.prompt;
+        if (inputs.characterOrientation) params.character_orientation = inputs.characterOrientation;
+        res = await processRecast(apiKey, params);
+      }
 
       if (!res?.url) throw new Error("No video URL returned by API");
 
@@ -807,17 +881,17 @@ export default function RecastStudio({
       let resultMeta = null;
       try { resultMeta = await videoTool("probe", { url: res.url }); } catch { /* not critical */ }
 
-      const genId = res.id || Date.now().toString();
+      const genId = res.id || run.swapRequestId || Date.now().toString();
       const entry = {
         id: genId,
         url: res.url,
-        prompt,
-        model: selectedModel?.name || selectedModelId,
+        prompt: inputs.prompt,
+        model: model?.name || inputs.modelId,
         timestamp: new Date().toISOString(),
-        sourceUrl: videoUrl,
-        characterUrl: imageUrl,
+        sourceUrl: inputs.videoUrl,
+        characterUrl: inputs.imageUrl,
         anchorUrl,
-        sourceMeta: videoMeta ? { width: videoMeta.width, height: videoMeta.height } : null,
+        sourceMeta: inputs.sourceMeta || null,
         resultMeta: resultMeta ? { width: resultMeta.width, height: resultMeta.height } : null,
       };
 
@@ -826,7 +900,7 @@ export default function RecastStudio({
       // Add to assets
       setAssetResults((prev) => {
         const url = res.url;
-        const name = prompt ? (prompt.slice(0, 20) + "...") : `Result ${new Date().toLocaleTimeString()}`;
+        const name = inputs.prompt ? (inputs.prompt.slice(0, 20) + "...") : `Result ${new Date().toLocaleTimeString()}`;
         const exists = prev.some((item) => item.url === url);
         if (exists) return prev;
         return [{ url, name, timestamp: new Date().toISOString() }, ...prev].slice(0, 30);
@@ -835,8 +909,8 @@ export default function RecastStudio({
       if (onGenerationComplete) {
         onGenerationComplete({
           url: res.url,
-          model: selectedModelId,
-          prompt,
+          model: inputs.modelId,
+          prompt: inputs.prompt,
           type: "recast",
         });
       }
@@ -846,8 +920,21 @@ export default function RecastStudio({
       setTimeout(() => setGenerateError(null), 4000);
       onGenerationError?.(e.message?.slice(0, 120) || "Body swap generation failed");
     } finally {
+      clearPendingRun(RUN_KEY);
       setIsGenerating(false);
+      setSwapRequestId(null);
       setStage("");
+    }
+  };
+
+  // Cancel the swap while it is still queued (a started job keeps running).
+  const cancelSwap = async () => {
+    if (!swapRequestId) return;
+    try {
+      const result = await cancelRequest(swapRequestId);
+      setCancelNote(result?.cancelled ? "Cancelled; nothing was charged." : result?.reason || "It could not be cancelled.");
+    } catch (e) {
+      setCancelNote(e.message);
     }
   };
 
@@ -855,7 +942,7 @@ export default function RecastStudio({
   // fitted copy becomes a new result and is saved in the Library.
   const matchSourceShape = async (entry) => {
     if (!entry?.sourceMeta) return;
-    setFittingId(entry.id);
+    setFittingId(`${entry.id}:fit`);
     try {
       const fit = await videoTool("fit", { url: entry.url, width: entry.sourceMeta.width, height: entry.sourceMeta.height, mode: "cover", label: entry.model });
       const fitted = {
@@ -869,6 +956,27 @@ export default function RecastStudio({
       if (!historyItems) addToInternalHistory(fitted);
     } catch (e) {
       onGenerationError?.(`Match source shape failed: ${e.message?.slice(0, 100)}`);
+    } finally {
+      setFittingId(null);
+    }
+  };
+
+  // Put the source video's sound back on a result (free remux; models drop or
+  // replace the audio). The copy becomes a new result and is saved in the Library.
+  const keepOriginalAudio = async (entry) => {
+    if (!entry?.sourceUrl) return;
+    setFittingId(`${entry.id}:audio`);
+    try {
+      const out = await videoTool("remux", { url: entry.url, audioFrom: entry.sourceUrl, label: entry.model });
+      if (!historyItems) addToInternalHistory({
+        ...entry,
+        id: `${entry.id}-audio`,
+        url: out.url,
+        withSourceAudio: true,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (e) {
+      onGenerationError?.(`Keep original audio failed: ${e.message?.slice(0, 100)}`);
     } finally {
       setFittingId(null);
     }
@@ -1009,15 +1117,27 @@ export default function RecastStudio({
                     {!entry.fitted && aspectDiffers(entry.sourceMeta, entry.resultMeta) && (
                       <button
                         type="button"
-                        disabled={fittingId === entry.id}
+                        disabled={fittingId === `${entry.id}:fit`}
                         title={`Result is ${entry.resultMeta.width}×${entry.resultMeta.height}; the source is ${entry.sourceMeta.width}×${entry.sourceMeta.height}. Free.`}
                         onClick={(e) => { e.stopPropagation(); matchSourceShape(entry); }}
                         className="px-2 py-0.5 bg-amber-400/10 hover:bg-amber-400/20 rounded text-[10px] font-medium text-amber-200 border border-amber-300/20 disabled:opacity-50"
                       >
-                        {fittingId === entry.id ? "Fitting…" : "Match source shape"}
+                        {fittingId === `${entry.id}:fit` ? "Fitting…" : "Match source shape"}
                       </button>
                     )}
                     {entry.fitted && <span className="text-[10px] text-white/40">Fitted to source</span>}
+                    {entry.sourceUrl && !entry.withSourceAudio && entry.sourceMeta?.hasAudio !== false && (
+                      <button
+                        type="button"
+                        disabled={fittingId === `${entry.id}:audio`}
+                        title="Replace the result's sound with the original video's. Free."
+                        onClick={(e) => { e.stopPropagation(); keepOriginalAudio(entry); }}
+                        className="px-2 py-0.5 bg-white/5 hover:bg-primary/20 hover:text-primary rounded text-[10px] font-medium text-white/70 border border-white/10 disabled:opacity-50"
+                      >
+                        {fittingId === `${entry.id}:audio` ? "Adding audio…" : "Original audio"}
+                      </button>
+                    )}
+                    {entry.withSourceAudio && <span className="text-[10px] text-white/40">Original audio</span>}
                     <button
                       type="button"
                       title="Open in Video Studio's upscaler"
@@ -1308,11 +1428,39 @@ export default function RecastStudio({
               ) : generateError ? (
                 `Error: ${generateError}`
               ) : (
-                <span>Swap Body</span>
+                <span className="flex flex-col items-center leading-tight">
+                  <span>Swap Body</span>
+                  {swapCost && <span className="text-[11px] font-medium opacity-70 whitespace-nowrap">{swapCost}</span>}
+                </span>
               )}
             </PromptAction>
           </PromptFooter>
       </PromptComposer>
+
+      {/* ── RUN STATUS: cancel while queued, resume after a reload ── */}
+      {(isGenerating && swapRequestId) || cancelNote || interrupted ? (
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-40 w-[min(32rem,calc(100%-2rem))] rounded-xl border border-white/10 bg-[#0b0b0c] shadow-2xl px-3 py-2 text-[12px] text-white/70 flex items-center gap-3">
+          {interrupted ? (
+            <>
+              <span className="flex-1">
+                A swap was interrupted{interrupted.anchorUrl ? " after its anchor image was made (it will be reused)" : ""}. Resume it?
+              </span>
+              <button type="button" onClick={() => executeRun(interrupted)} className="px-2.5 py-1 rounded-lg font-semibold text-black bg-[#22d3ee]">Resume</button>
+              <button type="button" onClick={() => { clearPendingRun(RUN_KEY); setInterrupted(null); }} className="text-white/40 hover:text-white">Discard</button>
+            </>
+          ) : (
+            <>
+              <span className="flex-1">{cancelNote || "The swap is sent. You can cancel it while it is still queued."}</span>
+              {isGenerating && swapRequestId && !cancelNote && (
+                <button type="button" onClick={cancelSwap} className="px-2.5 py-1 rounded-lg border border-white/15 hover:bg-white/[0.06]">Cancel</button>
+              )}
+              {!isGenerating && cancelNote && (
+                <button type="button" onClick={() => setCancelNote(null)} className="text-white/40 hover:text-white">✕</button>
+              )}
+            </>
+          )}
+        </div>
+      ) : null}
 
       {/* ── TRIM PANEL ── */}
       {showTrim && videoUrl && videoMeta?.duration ? (

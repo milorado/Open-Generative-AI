@@ -30,34 +30,40 @@ Fixed along the way:
 - Estimates for upscalers and other per-second models now probe the real input
   length instead of assuming the maximum.
 
+## Built (run reliability, 24 October 2026)
+
+| Comfy feature | Ours | Where |
+| --- | --- | --- |
+| Leave guard | Body Swap and Video Studio warn before closing or reloading while a run is in flight. | `runGuard.js` `useLeaveGuard` |
+| Resume | Body Swap saves its chain after each step: frame, anchor request, anchor image, swap request. After a reload, a swap already sent is picked up again with nothing new to pay. A chain cut off earlier shows a banner offering Resume, which reuses the anchor, or Discard. | `RecastStudio.jsx`, `runGuard.js` |
+| Idempotent submits | Every submit carries an `Idempotency-Key`. The gateway answers a repeat of an accepted key with the first `request_id`, so retries and double clicks can't start a second paid job. Refused submits are forgotten so they can really retry. The cache is in memory for 30 minutes. | `lib/idempotency.js`, gateway `POST {endpoint}` |
+| Backoff | Polls run every 2 s. After network errors, 429 or 5xx they back off: the wait doubles up to 20 s with jitter, or follows `Retry-After`. Submits retry on network errors and 429 "busy" with the same key. | `muapi.js`, `runGuard.js` `retryDelay` |
+| Cancel | `POST predictions/{id}/cancel` cancels jobs still queued on fal, Replicate or BytePlus, recorded as failed at $0. A job that already started keeps running, and the answer says so. Body Swap shows Cancel while its swap is sent. | gateway, `cancelRequest` |
+| Original vs generated audio | "Original audio" (Body Swap) and ♪ (Video Studio v2v results) put the source video's sound on a result. It's a free ffmpeg remux, saved to the Library as a $0 job. | `/api/tools/video` `remux` |
+| Cost on the button | Swap Body and Generate show the price range across the backends that can run the request. Body Swap's price covers the swap on the measured length plus the anchor. "≤ $X" means a length had to be assumed. | `pricing.js` `costRange`, `formatCostRange` |
+
+We cancel on request rather than when the user leaves. A job that has started is paid for either way, so it is better to finish it and resume than to throw it away.
+
 ## Next, in order
 
-1. **Leave guard and resume (S).** Body Swap's frame → anchor → swap chain runs in
-   the page, so a reload mid-chain loses it. This happened in testing: the anchor
-   was paid for and the swap never started. Fix: warn before leaving while a chain
-   runs (`beforeunload`). Save the chain's stage and ids, then resume from the
-   Library on load: an anchor already made is reused, not bought again.
-2. **Capability-driven controls with cost ranges (M).** Build each studio's
-   controls from the model's declared inputs, as Video Studio already does. Show a
-   price range next to Generate, for example "$0.35–$0.70 depending on length".
-3. **Original vs generated audio (S).** After a swap or upscale, offer "Keep
-   original audio": ffmpeg remuxes the source audio onto the result for free,
-   through a new `remux` op on `/api/tools/video`.
-4. **Run reliability (M).**
-   - Exponential backoff with jitter on 429 and 5xx polls.
-   - Idempotency keys on submit. Higgsfield supports them already; for the others,
-     key our own job table so a double click does not double-charge.
-   - Cancel on leave where the backend can cancel (BytePlus, fal queue).
-5. **Re-shoot (M first, L full).**
+1. **Price labels in the other studios (S).** Image, Lip Sync, Audio and 3D still show
+   no price (Cinema already does). Use the same `costRange` helper.
+2. **Resume for the other multi-step flows (S–M).** Cinema takes and the 3D
+   rig → animate → export chain, using the same saved-run helpers.
+3. **Re-shoot (M first, L full).**
    - M: pick a new camera angle for the first frame with an image edit ("same
      scene, camera 30° to the left, low angle"), then animate it with Kling or
      Seedance using the source motion as reference.
    - L: Comfy's true version estimates depth (MoGe), warps the frame in WebGL for a
      preview, then runs a view-change model. Worth it only if an open view-change
      video model we can license appears.
-6. **Mask-limited swap (L, low priority).** Swap one person in a group shot: use
+4. **Mask-limited swap (L, low priority).** Swap one person in a group shot: use
    SAM masks from fal, swap inside the mask only, then composite. Kling and Wan
    already swap the main subject well enough for single-person clips.
+
+Known gap: Replicate re-hosting is cached in memory. A dev reload or a server
+restart while a result is still on Replicate makes a second fal copy. This is
+harmless, but the Library could serve as the cache instead.
 
 ## The Genjutsu question
 

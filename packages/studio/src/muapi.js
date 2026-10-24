@@ -1,3 +1,4 @@
+import { retryDelay, newIdempotencyKey } from './runGuard.js';
 import { getModelById, getVideoModelById, getI2IModelById, getI2VModelById, getV2VModelById, getRecastModelById, getLipSyncModelById, getAudioModelById, translateModels, threeDModels } from './models.js';
 
 // Copies the model's own catalog inputs (voice, captions, language, ...) from
@@ -43,10 +44,18 @@ function spendCapError(errText) {
     return error;
 }
 
-async function pollForResult(requestId, key, maxAttempts = 900, interval = 2000) {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Polls every 2 s; after network blips, 429s or 5xx answers it backs off
+// (doubling up to 20 s, with jitter, or the server's Retry-After) and returns
+// to 2 s after the next good answer.
+async function pollForResult(requestId, key, maxAttempts = 900) {
     const pollUrl = `${BASE_URL}/api/v1/predictions/${requestId}/result`;
+    let failures = 0;
+    let retryAfterSeconds;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, interval));
+        await sleep(retryDelay(failures, { retryAfterSeconds }));
+        retryAfterSeconds = undefined;
         let response;
         try {
             response = await fetch(pollUrl, {
@@ -55,15 +64,21 @@ async function pollForResult(requestId, key, maxAttempts = 900, interval = 2000)
         } catch (error) {
             // Network blip: keep polling.
             if (attempt === maxAttempts) throw error;
+            failures += 1;
             continue;
         }
         if (!response.ok) {
             const errText = await response.text();
-            if (response.status >= 500) continue;
+            if (response.status >= 500 || response.status === 429) {
+                failures += 1;
+                retryAfterSeconds = response.headers.get('retry-after');
+                continue;
+            }
             if (response.status === 402) throw spendCapError(errText);
             notifyAuthRequired(response.status, errText);
             throw new Error(`Poll Failed: ${response.status} - ${errText.slice(0, 100)}`);
         }
+        failures = 0;
         const data = await response.json();
         const status = data.status?.toLowerCase();
         if (status === 'completed' || status === 'succeeded' || status === 'success') return data;
@@ -80,13 +95,43 @@ export async function resumeRequest(requestId, maxAttempts = 900) {
     return withOutputUrl(await pollForResult(requestId, null, maxAttempts));
 }
 
-async function submitAndPoll(endpoint, payload, key, onRequestId, maxAttempts = 60) {
+// Cancels a job that hasn't started yet -> { cancelled, reason? }. A job that
+// is already running keeps going (and is billed); the gateway says so in reason.
+export async function cancelRequest(requestId) {
+    const response = await fetch(`${BASE_URL}/api/v1/predictions/${encodeURIComponent(requestId)}/cancel`, { method: 'POST' });
+    const text = await response.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+    if (!response.ok) {
+        notifyAuthRequired(response.status, text);
+        throw new Error(data?.error || `Cancel failed (${response.status})`);
+    }
+    return data;
+}
+
+const SUBMIT_TRIES = 4;
+
+// Each submit carries an Idempotency-Key, so retrying it (after a network
+// blip or a 429 "busy") or re-sending it after a reload can't start a second
+// paid job: the gateway answers a repeat with the first request_id.
+async function submitAndPoll(endpoint, payload, key, onRequestId, maxAttempts = 60, idempotencyKey = newIdempotencyKey()) {
     const url = `${BASE_URL}/api/v1/${endpoint}`;
-    const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-    });
+    let response;
+    for (let attempt = 1; ; attempt++) {
+        try {
+            response = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+                body: JSON.stringify(payload)
+            });
+        } catch (error) {
+            if (attempt >= SUBMIT_TRIES) throw error;
+            await sleep(retryDelay(attempt));
+            continue;
+        }
+        if (response.status !== 429 || attempt >= SUBMIT_TRIES) break;
+        await sleep(retryDelay(attempt, { retryAfterSeconds: response.headers.get('retry-after') }));
+    }
     if (!response.ok) {
         const errText = await response.text();
         if (response.status === 402) throw spendCapError(errText);
@@ -116,7 +161,7 @@ export async function generateImage(apiKey, params) {
         payload.image_url = null;
     }
     if (params.seed && params.seed !== -1) payload.seed = params.seed;
-    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 150);
+    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 150, params.idempotencyKey);
 }
 
 // Text or image to a 3D model (threeDModels). Resolves with outputs
@@ -130,7 +175,7 @@ export async function generate3D(apiKey, params) {
         payload.prompt = params.prompt;
         if (params.negative_prompt) payload.negative_prompt = params.negative_prompt;
     }
-    return submitAndPoll(modelInfo.endpoint, payload, apiKey, params.onRequestId, 600);
+    return submitAndPoll(modelInfo.endpoint, payload, apiKey, params.onRequestId, 600, params.idempotencyKey);
 }
 
 // Rig check / auto-rig / animate / export on a model made earlier
@@ -177,7 +222,7 @@ export async function generateI2I(apiKey, params) {
     if (modelInfo?.inputs?.name) {
         payload.name = params.name || modelInfo.inputs.name.default;
     }
-    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 150);
+    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 150, params.idempotencyKey);
 }
 
 export async function generateVideo(apiKey, params) {
@@ -194,7 +239,7 @@ export async function generateVideo(apiKey, params) {
     if (params.image_url) payload.image_url = params.image_url;
     if (params.images_list?.length > 0) payload.images_list = params.images_list;
     if (params.videos_list?.length > 0) payload.videos_list = params.videos_list;
-    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900);
+    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900, params.idempotencyKey);
 }
 
 export async function generateI2V(apiKey, params) {
@@ -229,7 +274,7 @@ export async function generateI2V(apiKey, params) {
     if (modelInfo?.inputs?.name) {
         payload.name = params.name || modelInfo.inputs.name.default;
     }
-    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900);
+    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900, params.idempotencyKey);
 }
 
 export async function generateMarketingStudioAd(apiKey, params) {
@@ -242,7 +287,7 @@ export async function generateMarketingStudioAd(apiKey, params) {
         images_list: params.images_list || [],
         video_files: params.video_files || []
     };
-    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900);
+    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900, params.idempotencyKey);
 }
 
 export async function processV2V(apiKey, params) {
@@ -256,7 +301,7 @@ export async function processV2V(apiKey, params) {
     if (modelInfo?.hasPrompt && params.prompt) {
         payload.prompt = params.prompt;
     }
-    return submitAndPoll(endpoint, withDeclaredInputs(payload, modelInfo, params), apiKey, params.onRequestId, 900);
+    return submitAndPoll(endpoint, withDeclaredInputs(payload, modelInfo, params), apiKey, params.onRequestId, 900, params.idempotencyKey);
 }
 
 // Translates a video's speech (HeyGen Translate): { model, video_url, output_language, enable_caption }.
@@ -264,7 +309,7 @@ export async function translateVideo(apiKey, params) {
     const modelInfo = translateModels.find((m) => m.id === params.model);
     const endpoint = modelInfo?.endpoint || params.model;
     const payload = withDeclaredInputs({ video_url: params.video_url }, modelInfo, params);
-    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 1800);
+    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 1800, params.idempotencyKey);
 }
 
 export async function processRecast(apiKey, params) {
@@ -284,7 +329,7 @@ export async function processRecast(apiKey, params) {
     if (params.character_orientation) {
         payload.character_orientation = params.character_orientation;
     }
-    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900);
+    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900, params.idempotencyKey);
 }
 
 export async function processLipSync(apiKey, params) {
@@ -297,7 +342,7 @@ export async function processLipSync(apiKey, params) {
     if (modelInfo?.hasPrompt) payload.prompt = params.prompt || '';
     if (params.resolution) payload.resolution = params.resolution;
     if (params.seed !== undefined && params.seed !== -1) payload.seed = params.seed;
-    return submitAndPoll(endpoint, withDeclaredInputs(payload, modelInfo, params), apiKey, params.onRequestId, 900);
+    return submitAndPoll(endpoint, withDeclaredInputs(payload, modelInfo, params), apiKey, params.onRequestId, 900, params.idempotencyKey);
 }
 
 export async function generateAudio(apiKey, params) {
@@ -311,7 +356,7 @@ export async function generateAudio(apiKey, params) {
             payload[key] = params[key];
         }
     }
-    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900);
+    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900, params.idempotencyKey);
 }
 
 // Uploads go straight from the browser to fal's CDN: our gateway only hands out
@@ -860,7 +905,7 @@ export async function runClipping(apiKey, params) {
         aspect_ratio: params.aspect_ratio || "9:16",
         return_coordinates_only: !!params.return_coordinates_only
     };
-    return submitAndPoll("ai-clipping", payload, apiKey, params.onRequestId, 900);
+    return submitAndPoll("ai-clipping", payload, apiKey, params.onRequestId, 900, params.idempotencyKey);
 }
 
 export async function runMotionGraphics(apiKey, params) {
@@ -869,7 +914,7 @@ export async function runMotionGraphics(apiKey, params) {
         aspect_ratio: params.aspect_ratio || "16:9",
         duration_seconds: params.duration_seconds || 6,
     };
-    return submitAndPoll("motion-graphics", payload, apiKey, params.onRequestId, 900);
+    return submitAndPoll("motion-graphics", payload, apiKey, params.onRequestId, 900, params.idempotencyKey);
 }
 
 export async function runMotionGraphicsEdit(apiKey, params) {
@@ -879,5 +924,5 @@ export async function runMotionGraphicsEdit(apiKey, params) {
         aspect_ratio: params.aspect_ratio || "16:9",
         duration_seconds: params.duration_seconds || 6,
     };
-    return submitAndPoll("motion-graphics-edit", payload, apiKey, params.onRequestId, 900);
+    return submitAndPoll("motion-graphics-edit", payload, apiKey, params.onRequestId, 900, params.idempotencyKey);
 }

@@ -62,6 +62,7 @@ import { resolveMediaPath, contentTypeFor } from '@/lib/library/paths';
 import { TRIPO_TOOLS, TRIPO_ONLY_TOOLS, isTripoEndpoint } from '@/lib/tripo/models';
 import { resolveModelSource } from '@/lib/tripo/source';
 import { submitWithFallback } from '@/lib/backendFallback';
+import { createIdempotencyCache, idempotencyKey } from '@/lib/idempotency';
 
 // Our generation gateway. The studio client (packages/studio/src/muapi.js)
 // calls /api/api/v1/* with MuAPI-shaped requests; we run them on a backend
@@ -69,6 +70,9 @@ import { submitWithFallback } from '@/lib/backendFallback';
 //   POST {endpoint}                 submit a job       -> { request_id }
 //                                   402 { error, estimate, spentToday, cap } when a spend cap refuses it
 //   GET  predictions/{id}/result    poll a job         -> { status, outputs? }
+//   POST predictions/{id}/cancel    cancel a job that hasn't started -> { cancelled, reason? }
+//   A submit may carry an Idempotency-Key header: a repeat of a key that was
+//   accepted gets the same request_id back instead of a second job (lib/idempotency).
 //   POST upload_url                 signed upload URL  -> { upload_url, file_url }
 //        { content_type, file_name, multipart? }; the browser then PUTs the
 //        file straight to fal's CDN (protocol in lib/upload.js).
@@ -97,6 +101,7 @@ import { submitWithFallback } from '@/lib/backendFallback';
 // Optional:
 //   accepts(endpoint, payload)   false = can't run this exact request; skip to the next backend
 //   busy() / pins(payload) / fallbackOnError(error)   see lib/backendFallback.js
+//   cancel(id)                   -> { cancelled, reason? }; only jobs still queued can be cancelled
 //
 // To add Higgsfield: build a backend object from lib/higgsfield (endpoints
 // prefixed `hf-`, ids prefixed `hf_`) and put it before `fal` in BACKENDS.
@@ -155,6 +160,18 @@ const falBackend = {
                 const detail = error.body?.detail;
                 return { status: 'failed', error: typeof detail === 'string' ? detail : JSON.stringify(detail ?? error.message) };
             }
+            throw error;
+        }
+    },
+    async cancel(id) {
+        const decoded = decodeRequestId(id);
+        if (!decoded) return null;
+        try {
+            await getFal().queue.cancel(decoded.model.fal.id, { requestId: decoded.falRequestId });
+            return { cancelled: true };
+        } catch (error) {
+            // fal answers 400 once a job has started or finished.
+            if (error instanceof ApiError && error.status < 500) return { cancelled: false, reason: 'It has already started on fal, so it can no longer be cancelled.' };
             throw error;
         }
     },
@@ -256,6 +273,19 @@ const bytePlusBackend = {
         }
         if (result.status !== 'processing') bytePlusSlots.release(id);
         return result;
+    },
+    // Ark deletes queued tasks; a running one can't be cancelled.
+    async cancel(id) {
+        const decoded = decodeBytePlusRequestId(id);
+        if (!decoded) return null;
+        try {
+            await createArkClient().cancelTask(decoded.taskId);
+        } catch (error) {
+            if (error instanceof BytePlusError && error.httpStatus < 500) return { cancelled: false, reason: 'It is already running on BytePlus, so it can no longer be cancelled.' };
+            throw error;
+        }
+        bytePlusSlots.release(id);
+        return { cancelled: true };
     },
     errorResponse(error) {
         const status = error instanceof BytePlusError ? error.httpStatus : 500;
@@ -439,6 +469,17 @@ const replicateBackend = {
         if (result.status === 'completed') result = { ...result, outputs: await rehostedOutputs(id, result.outputs) };
         return result;
     },
+    // Replicate cancels at any stage, but a prediction that already started may
+    // still be billed for the time it ran, so only queued ones are cancelled.
+    async cancel(id) {
+        const decoded = decodeReplicateRequestId(id);
+        if (!decoded) return null;
+        const client = createReplicateClient();
+        const prediction = await client.getPrediction(decoded.predictionId);
+        if (prediction?.status !== 'starting') return { cancelled: false, reason: 'It has already started on Replicate, so it can no longer be cancelled.' };
+        const after = await client.cancelPrediction(decoded.predictionId);
+        return after?.status === 'canceled' ? { cancelled: true } : { cancelled: false, reason: 'Replicate did not cancel it.' };
+    },
     errorResponse(error) {
         const status = error instanceof ReplicateError ? error.httpStatus : 500;
         return NextResponse.json({ error: error?.message || 'Replicate request failed' }, { status });
@@ -537,6 +578,7 @@ const backendForRequestId = (id) => BACKENDS.find((b) => b.ownsRequestId(id));
 // ─── Handlers ────────────────────────────────────────────────────────────────
 
 const isPollPath = (path) => path[0] === 'predictions' && path[2] === 'result' && path.length === 3;
+const isCancelPath = (path) => path[0] === 'predictions' && path[2] === 'cancel' && path.length === 3;
 
 async function pollResult(id) {
     const backend = backendForRequestId(id);
@@ -552,6 +594,28 @@ async function pollResult(id) {
     const endpoint = backend.endpointOf(id);
     const info = endpoint ? backend.model(endpoint) : null;
     jobPolled({ backend: backend.name, endpoint, modelName: info?.name, kind: info?.kind }, id, result);
+    return NextResponse.json(result);
+}
+
+// Cancel a job that hasn't started. A cancelled job is recorded as failed, so
+// it counts $0 toward the spend caps; one that already started keeps running.
+async function cancelJob(id) {
+    const backend = backendForRequestId(id);
+    if (!backend) return NextResponse.json({ error: 'Unknown request id' }, { status: 404 });
+    if (!backend.configured()) return backend.unavailable();
+    if (!backend.cancel) return NextResponse.json({ cancelled: false, reason: `${backend.name} jobs can't be cancelled once sent.` });
+    let result;
+    try {
+        result = await backend.cancel(id);
+    } catch (error) {
+        return backend.errorResponse(error);
+    }
+    if (!result) return NextResponse.json({ error: 'Unknown request id' }, { status: 404 });
+    if (result.cancelled) {
+        const endpoint = backend.endpointOf(id);
+        const info = endpoint ? backend.model(endpoint) : null;
+        jobPolled({ backend: backend.name, endpoint, modelName: info?.name, kind: info?.kind }, id, { status: 'failed', error: 'Cancelled before it started' });
+    }
     return NextResponse.json(result);
 }
 
@@ -669,9 +733,23 @@ export async function GET(request, { params }) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
 }
 
+// Accepted submits by Idempotency-Key (the studio's retries and resumed runs).
+const submits = createIdempotencyCache();
+
+async function idempotentSubmit(endpoint, request) {
+    const key = idempotencyKey(request.headers.get('idempotency-key'));
+    if (!key) return submit(endpoint, request);
+    const { status, body, replayed } = await submits.run(`${endpoint}:${key}`, async () => {
+        const response = await submit(endpoint, request);
+        return { status: response.status, body: await response.json().catch(() => ({})) };
+    });
+    return NextResponse.json(body, { status, headers: replayed ? { 'Idempotent-Replayed': 'true' } : undefined });
+}
+
 export async function POST(request, { params }) {
     const { path = [] } = await params;
     if (isPollPath(path)) return pollResult(path[1]);
+    if (isCancelPath(path)) return cancelJob(path[1]);
 
     if (path.length === 1 && path[0] === 'upload_url') {
         if (!falBackend.configured()) return falBackend.unavailable();
@@ -685,5 +763,5 @@ export async function POST(request, { params }) {
     }
 
     if (path.length !== 1) return NextResponse.json({ error: `Unknown model endpoint: ${path.join('/')}` }, { status: 404 });
-    return submit(path[0], request);
+    return idempotentSubmit(path[0], request);
 }
