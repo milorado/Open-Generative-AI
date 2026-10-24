@@ -1,4 +1,4 @@
-# fal-studio on the VPS (see DEPLOY.md). Lives in /opt/fal-studio next to its
+# TomaClip on the VPS (see DEPLOY.md). Lives in /opt/fal-studio next to its
 # .env and data/; deploy/deploy.sh syncs the code and runs
 #   docker compose build && docker compose up -d
 #
@@ -19,7 +19,8 @@ services:
       args:
         # NEXT_PUBLIC_* is inlined into the browser bundle at build time, so it
         # comes from .env here (Compose reads ./.env for ${...} substitution).
-        NEXT_PUBLIC_STUDIO_NAME: ${NEXT_PUBLIC_STUDIO_NAME:-Studio}
+        NEXT_PUBLIC_STUDIO_NAME: ${NEXT_PUBLIC_STUDIO_NAME:-TomaClip}
+        NEXT_PUBLIC_BYTEPLUS_MODELS: ${NEXT_PUBLIC_BYTEPLUS_MODELS:-}
         # Set by deploy/deploy.sh (git short sha); shown by GET /api/health.
         APP_COMMIT: ${APP_COMMIT:-unknown}
     image: fal-studio:latest

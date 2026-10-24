@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# fal-studio production image. Build:  docker compose build   (see DEPLOY.md)
+# TomaClip production image. Build:  docker compose build   (see DEPLOY.md)
 #
 # Base: node:24-alpine. The app has no native Node addons today (Node 24's
 # built-in node:sqlite needs none; sharp and @next/swc ship musl prebuilds that
@@ -37,8 +37,11 @@ RUN --mount=type=cache,target=/root/.npm \
 # then the Next.js app. NEXT_PUBLIC_* values are inlined into the client bundle
 # here, so the studio name is a build argument, not a runtime variable.
 FROM deps AS builder
-ARG NEXT_PUBLIC_STUDIO_NAME=Studio
+ARG NEXT_PUBLIC_STUDIO_NAME=TomaClip
 ENV NEXT_PUBLIC_STUDIO_NAME=${NEXT_PUBLIC_STUDIO_NAME}
+# 1 = show the BytePlus Seedream models in the Image Studio picker (inlined at build).
+ARG NEXT_PUBLIC_BYTEPLUS_MODELS=
+ENV NEXT_PUBLIC_BYTEPLUS_MODELS=${NEXT_PUBLIC_BYTEPLUS_MODELS}
 COPY . .
 RUN npm run build:packages \
  && npm run build \
@@ -53,7 +56,7 @@ RUN npm run build:packages \
 # Montserrat lacks (Cyrillic/Greek extended, symbols).
 FROM base AS runner
 LABEL org.opencontainers.image.title="fal-studio" \
-      org.opencontainers.image.description="fal-studio: self-hosted AI studio on fal.ai"
+      org.opencontainers.image.description="TomaClip: self-hosted AI studio on fal.ai"
 RUN apk add --no-cache ffmpeg tini fontconfig font-montserrat font-dejavu \
  && fc-cache -f \
  && ffmpeg -hide_banner -version | head -n 1 \

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Deploy fal-studio to the VPS. Run from the Mac, from anywhere in the repo:
+# Deploy TomaClip to the VPS. Run from the Mac, from anywhere in the repo:
 #
 #   deploy/deploy.sh --dry-run    print every step, touch nothing (local or remote)
 #   deploy/deploy.sh              sync code, build the image on the VPS, restart
+#   deploy/deploy.sh --local-build  build the image on this Mac (linux/amd64)
+#                                 and ship it, so the VPS's RAM isn't used to build
 #   deploy/deploy.sh --rollback   restart on the image from before the last deploy
 #
 # What a deploy does:
@@ -14,13 +16,17 @@
 #      code files, but never the excluded .env and data/ on the server.
 #   3. Tags the running image fal-studio:previous, then on the VPS:
 #      docker compose build && docker compose up -d
+#      (--local-build: docker buildx build --platform linux/amd64 here, then
+#      docker save | gzip | ssh docker load, and docker compose up -d --no-build)
 #   4. Waits for http://127.0.0.1:3100/api/health on the VPS to answer.
 #
 # rsync uses -rlpt (not -a) so files land owned by root on the server instead
 # of the Mac's uid 501.
 #
 # Overrides: DEPLOY_HOST (root@129.121.77.181), DEPLOY_SSH_KEY
-# (~/.ssh/id_ed25519_vps), DEPLOY_DIR (/opt/fal-studio).
+# (~/.ssh/id_ed25519_vps), DEPLOY_DIR (/opt/fal-studio). With --local-build,
+# NEXT_PUBLIC_STUDIO_NAME and NEXT_PUBLIC_BYTEPLUS_MODELS come from this shell
+# (defaults "TomaClip" and off), since the server's .env is not read for the build.
 
 set -euo pipefail
 
@@ -33,11 +39,13 @@ EXCLUDES="$REPO_ROOT/deploy/rsync-exclude.txt"
 
 DRY_RUN=0
 MODE=deploy
+LOCAL_BUILD=0
 for arg in "$@"; do
     case "$arg" in
         --dry-run|-n) DRY_RUN=1 ;;
         --rollback) MODE=rollback ;;
-        -h|--help) sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --local-build) LOCAL_BUILD=1 ;;
+        -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
     esac
 done
@@ -69,6 +77,9 @@ for f in Dockerfile docker-compose.yml package.json package-lock.json "$EXCLUDES
 done
 [ -f "$SSH_KEY" ] || die "SSH key $SSH_KEY not found (set DEPLOY_SSH_KEY)"
 command -v rsync >/dev/null || die "rsync not found"
+if [ "$LOCAL_BUILD" = 1 ] && [ "$MODE" = deploy ]; then
+    docker buildx version >/dev/null 2>&1 || die "--local-build needs Docker with buildx on this Mac (is Docker Desktop running?)"
+fi
 
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
@@ -155,6 +166,57 @@ if [ "$DRY_RUN" = 1 ]; then
     printf '[dry-run]'; printf ' %q' "${RSYNC[@]}"; printf '\n'
 else
     "${RSYNC[@]}"
+fi
+
+# 3 + 4 (--local-build). Build here, ship the image, restart, wait for health.
+if [ "$LOCAL_BUILD" = 1 ]; then
+    remote "Preparing ${REMOTE_DIR} on the VPS" <<EOF
+set -euo pipefail
+cd "${REMOTE_DIR}"
+if [ ! -d data ]; then
+    install -d -o 1000 -g 1000 -m 750 data
+    echo "created ${REMOTE_DIR}/data (owner uid 1000 = the container's node user)"
+fi
+owner=\$(stat -c %u data)
+[ "\$owner" = 1000 ] || echo "WARNING: ${REMOTE_DIR}/data is owned by uid \$owner; the app runs as uid 1000. Fix: chown -R 1000:1000 ${REMOTE_DIR}/data"
+docker compose config --quiet
+if docker image inspect fal-studio:latest >/dev/null 2>&1; then
+    docker image tag fal-studio:latest fal-studio:previous
+    echo "tagged the current image as fal-studio:previous (for --rollback)"
+fi
+EOF
+
+    BUILD=(docker buildx build --platform linux/amd64 --pull --load -t fal-studio:latest
+        --build-arg "APP_COMMIT=${COMMIT}" --build-arg "NEXT_PUBLIC_STUDIO_NAME=${NEXT_PUBLIC_STUDIO_NAME:-TomaClip}"
+        --build-arg "NEXT_PUBLIC_BYTEPLUS_MODELS=${NEXT_PUBLIC_BYTEPLUS_MODELS:-}" .)
+    say "Building the image on this Mac (linux/amd64)"
+    if [ "$DRY_RUN" = 1 ]; then
+        printf '[dry-run]'; printf ' %q' "${BUILD[@]}"; printf '\n'
+    else
+        "${BUILD[@]}"
+    fi
+
+    say "Shipping the image to the VPS (docker save | gzip | docker load)"
+    if [ "$DRY_RUN" = 1 ]; then
+        printf '[dry-run] docker save fal-studio:latest | gzip | ssh %s "gunzip | docker load"\n' "$HOST"
+    else
+        docker save fal-studio:latest | gzip -1 | ssh "${SSH_OPTS[@]}" "$HOST" "gunzip | docker load"
+    fi
+
+    remote "Starting fal-studio on the VPS" <<EOF
+set -euo pipefail
+cd "${REMOTE_DIR}"
+docker compose up -d --no-build
+docker image prune -f --filter "label=org.opencontainers.image.title=fal-studio" >/dev/null || true
+EXPECT_VERSION="${COMMIT}"
+${WAIT_HEALTH}
+EOF
+    if [ "$DRY_RUN" = 1 ]; then
+        say "Dry run complete: nothing was changed."
+    else
+        say "Deployed ${COMMIT}. Check https://studio.contentking.ca/api/health"
+    fi
+    exit 0
 fi
 
 # 3 + 4. Build, restart, wait for health.

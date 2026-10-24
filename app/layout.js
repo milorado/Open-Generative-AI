@@ -7,7 +7,7 @@ const inter = Inter({
 });
 
 export const metadata = {
-  title: process.env.NEXT_PUBLIC_STUDIO_NAME || 'Studio',
+  title: process.env.NEXT_PUBLIC_STUDIO_NAME || 'TomaClip',
   description: 'AI image, video and audio studio — Seedance, Kling, Wan, FLUX, Nano Banana and more.',
 };
 

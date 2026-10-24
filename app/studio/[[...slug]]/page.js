@@ -1,7 +1,7 @@
 import StandaloneShell from '@/components/StandaloneShell';
 
 export const metadata = {
-  title: process.env.NEXT_PUBLIC_STUDIO_NAME || 'Studio',
+  title: process.env.NEXT_PUBLIC_STUDIO_NAME || 'TomaClip',
 };
 
 export default function StudioPage() {

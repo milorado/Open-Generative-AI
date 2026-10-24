@@ -1,8 +1,9 @@
-# Deploying fal-studio to the VPS
+# Deploying TomaClip to the VPS
 
-Runbook for putting the studio at **https://studio.contentking.ca** on the
+Runbook for putting TomaClip at **https://studio.contentking.ca** on the
 CloudPanel VPS (129.121.77.181, Ubuntu 24.04, 4 vCPU / 7.8 GB RAM), next to the
-spine stack in `/opt/spine`.
+spine stack in `/opt/spine`. The image, container and `/opt/fal-studio` paths
+keep the old working name `fal-studio`.
 
 ```
 browser ──HTTPS──> CloudPanel nginx (studio.contentking.ca, Let's Encrypt)
@@ -126,7 +127,7 @@ chmod 600 /opt/fal-studio/.env
 | `DAILY_SPEND_CAP_USD` | recommended | Default `25`. Most the studio may commit per UTC day across fal + Higgsfield. |
 | `MAX_REQUEST_USD` | recommended | Default `10`. Most one request may cost. |
 | `SPEND_UNKNOWN_PRICE` | recommended | `allow` (default) or `block` for models the studio cannot price. |
-| `NEXT_PUBLIC_STUDIO_NAME` | no | Header/tab name, baked in at build time. |
+| `NEXT_PUBLIC_STUDIO_NAME` | no | Header/login/tab name (default "TomaClip"), baked in at build time. With `--local-build` it comes from your Mac shell, not this file. |
 | `ANTHROPIC_API_KEY` | no | Direct rewrite, storyboard planner, Clipping framing, QC review. |
 | `HIGGSFIELD_API_KEY` + `HIGGSFIELD_SECRET` | no | Higgsfield backend; enabled only when both are set. |
 

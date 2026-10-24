@@ -10,7 +10,7 @@ import { ImageStudio, VideoStudio, ClippingStudio, LipSyncStudio, RecastStudio, 
 // The provider key lives on the server (FAL_KEY, used by app/api/api/v1). Studios
 // still take an apiKey prop from the MuAPI days; the gateway ignores it.
 const SERVER_KEY = 'server';
-const STUDIO_NAME = process.env.NEXT_PUBLIC_STUDIO_NAME || 'Studio';
+const STUDIO_NAME = process.env.NEXT_PUBLIC_STUDIO_NAME || 'TomaClip';
 // Bump when models are removed from packages/studio/src/models.js.
 const CATALOG_VERSION = 'fal-1';
 

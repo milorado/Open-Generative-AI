@@ -1,4 +1,4 @@
-# fal-studio
+# TomaClip
 
 A self-hosted AI image, video and audio studio that runs every generation on
 [fal.ai](https://fal.ai) through a small server-side gateway. One `FAL_KEY` on
@@ -6,7 +6,8 @@ the server, a password gate in front, and a set of studios for images, video,
 lip sync, ads and batch work.
 
 The name shown in the header and browser tab comes from
-`NEXT_PUBLIC_STUDIO_NAME`; "fal-studio" is just the working name of this repo.
+`NEXT_PUBLIC_STUDIO_NAME` (default "TomaClip"). The repo, the Docker image and
+container, and the server paths still use the old working name `fal-studio`.
 
 It is a fork of [Open-Generative-AI](https://github.com/Anil-matcha/Open-Generative-AI)
 by Anil Matcha and contributors (MIT). The upstream project talks to MuAPI's
@@ -37,7 +38,7 @@ Create `.env.local` in the repo root (see `.env.example`):
 | `FAL_KEY` | yes | fal API key. Server-side only; never sent to the browser. Create one at fal.ai → Dashboard → Keys. |
 | `STUDIO_PASSWORD` | in production | Password for the login page. With it set, every page and API route needs a session cookie. In production the server refuses API calls (503) if it is not set. Leave it empty in local dev to skip the login. Changing it logs everyone out. |
 | `ANTHROPIC_API_KEY` | no | Powers the **Direct** button in Presets, which rewrites your prompt with Claude before it is sent. Without it the button is unavailable; everything else works. |
-| `NEXT_PUBLIC_STUDIO_NAME` | no | Name shown in the header and tab title. Defaults to "Studio". Baked in at build time. |
+| `NEXT_PUBLIC_STUDIO_NAME` | no | Name shown in the header, login page and tab title. Defaults to "TomaClip". Baked in at build time. |
 
 Run it:
 

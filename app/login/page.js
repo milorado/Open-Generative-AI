@@ -1,6 +1,6 @@
 import { gateMode, sanitizeNextPath } from '@/lib/session';
 
-const STUDIO_NAME = process.env.NEXT_PUBLIC_STUDIO_NAME || 'Studio';
+const STUDIO_NAME = process.env.NEXT_PUBLIC_STUDIO_NAME || 'TomaClip';
 
 export const metadata = {
     title: `Sign in · ${STUDIO_NAME}`,
