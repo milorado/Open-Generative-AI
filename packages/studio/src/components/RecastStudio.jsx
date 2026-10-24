@@ -5,7 +5,8 @@ import { processRecast, uploadFile, videoTool, generateImage, resumeRequest, can
 import { useLeaveGuard, newIdempotencyKey, savePendingRun, loadPendingRun, clearPendingRun } from "../runGuard.js";
 import { costRange, addRanges, formatCostRange } from "../pricing.js";
 import { useHandoff, sendToStudio } from "../handoff.js";
-import { maxInputSeconds, aspectDiffers, formatSeconds, anchorPrompt, referenceSwapDuration, ANCHOR_MODEL, ANCHOR_RESOLUTION } from "../videoParts.js";
+import { maxInputSeconds, aspectDiffers, formatSeconds, anchorPrompt, referenceSwapDuration, anchorAwaitsReview, redoAnchorPatch, ANCHOR_MODEL, ANCHOR_RESOLUTION } from "../videoParts.js";
+import AnchorReview from "./AnchorReview.jsx";
 import CompareSlider from "./CompareSlider.jsx";
 import TrimPanel from "./TrimPanel.jsx";
 import {
@@ -449,6 +450,9 @@ export default function RecastStudio({
   // Anchor: put the character into the source's first frame with an image
   // edit, then swap from that frame (locks face and outfit early).
   const [anchorOn, setAnchorOn] = useState(true);
+  // Preview: stop once the anchor exists; the paid swap waits for Approve.
+  const [previewAnchor, setPreviewAnchor] = useState(true);
+  const [review, setReview] = useState(null); // the paused run
   const [stage, setStage] = useState("");
   const [videoMeta, setVideoMeta] = useState(null); // { duration, width, height }
   const [showTrim, setShowTrim] = useState(false);
@@ -527,6 +531,7 @@ export default function RecastStudio({
         if (data.selectedAspectRatio) setSelectedAspectRatio(data.selectedAspectRatio);
         if (data.characterOrientation) setCharacterOrientation(data.characterOrientation);
         if (typeof data.anchorOn === "boolean") setAnchorOn(data.anchorOn);
+        if (typeof data.previewAnchor === "boolean") setPreviewAnchor(data.previewAnchor);
         if (data.videoUrl) {
           setVideoUrl(data.videoUrl);
           setVideoState(UPLOAD_STATE.READY);
@@ -584,6 +589,7 @@ export default function RecastStudio({
             selectedAspectRatio,
             characterOrientation,
             anchorOn,
+            previewAnchor,
             videoUrl,
             videoName,
             imageUrl,
@@ -602,6 +608,7 @@ export default function RecastStudio({
     selectedAspectRatio,
     characterOrientation,
     anchorOn,
+    previewAnchor,
     videoUrl,
     videoName,
     imageUrl,
@@ -643,6 +650,7 @@ export default function RecastStudio({
     const run = loadPendingRun(RUN_KEY);
     if (!run?.inputs) return;
     if (run.swapRequestId) executeRun(run);
+    else if (anchorAwaitsReview(run)) setReview(run);
     else setInterrupted(run);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -806,6 +814,7 @@ export default function RecastStudio({
         aspectRatio: showAspect ? selectedAspectRatio : null,
         characterOrientation: takesOrientation ? characterOrientation : null,
         anchorOn,
+        previewAnchor: anchorOn && previewAnchor,
         sourceMeta: videoMeta ? { width: videoMeta.width, height: videoMeta.height, hasAudio: videoMeta.hasAudio } : null,
         sourceSeconds: videoMeta?.duration ?? null,
       },
@@ -823,9 +832,11 @@ export default function RecastStudio({
     const { inputs } = run;
     const model = getRecastModelById(inputs.modelId);
     setInterrupted(null);
+    setReview(null);
     setIsGenerating(true);
     setGenerateError(null);
     setCancelNote(null);
+    let paused = false;
 
     try {
       // 1. First-frame anchor (optional). Any failure falls back to the plain image.
@@ -860,6 +871,13 @@ export default function RecastStudio({
           console.warn("[RecastStudio] anchor skipped:", anchorError);
           save({ anchorSkipped: true });
         }
+      }
+
+      // Preview on: stop here until the anchor is approved (or redone).
+      if (anchorAwaitsReview({ ...run, anchorUrl })) {
+        paused = true;
+        setReview({ ...run, anchorUrl });
+        return;
       }
 
       // 2. The swap itself.
@@ -928,12 +946,37 @@ export default function RecastStudio({
       setTimeout(() => setGenerateError(null), 4000);
       onGenerationError?.(e.message?.slice(0, 120) || "Body swap generation failed");
     } finally {
-      clearPendingRun(RUN_KEY);
+      if (!paused) clearPendingRun(RUN_KEY);
       setIsGenerating(false);
       setSwapRequestId(null);
       setStage("");
     }
   };
+
+  // Anchor preview actions. Approve sends the paid swap; Redo makes a new
+  // anchor with the (possibly edited) direction; Discard drops the run.
+  const approveAnchor = () => {
+    const run = savePendingRun(RUN_KEY, { anchorApproved: true }) || { ...review, anchorApproved: true };
+    executeRun(run);
+  };
+  const redoAnchor = (direction) => {
+    const patch = redoAnchorPatch(review, { directionKey: "prompt", direction, key: newIdempotencyKey() });
+    setPrompt(patch.inputs.prompt);
+    executeRun(savePendingRun(RUN_KEY, patch) || { ...review, ...patch });
+  };
+  const discardReview = () => {
+    clearPendingRun(RUN_KEY);
+    setReview(null);
+  };
+  // What Approve will cost: the swap alone (the anchor is already paid for).
+  const reviewModel = review ? getRecastModelById(review.inputs.modelId) : null;
+  const approveCost = review ? formatCostRange(costRange(
+    reviewModel?.endpoint,
+    reviewModel?.referenceSwap
+      ? { duration: referenceSwapDuration(review.inputs.sourceSeconds) }
+      : review.inputs.characterOrientation ? { character_orientation: review.inputs.characterOrientation } : {},
+    { mediaSeconds: review.inputs.sourceSeconds ?? undefined },
+  )) : "";
 
   // Cancel the swap while it is still queued (a started job keeps running).
   const cancelSwap = async () => {
@@ -1354,6 +1397,16 @@ export default function RecastStudio({
                 <span className={`w-1.5 h-1.5 rounded-full ${anchorOn ? "bg-[#22d3ee]" : "bg-white/30"}`} />
                 <span className="text-xs font-semibold">Anchor {anchorOn ? "on" : "off"}</span>
               </button>
+              {anchorOn && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewAnchor((v) => !v)}
+                  title="Show the anchor first and send the paid swap only after you approve it"
+                  className={promptControlClassName({ active: previewAnchor })}
+                >
+                  <span className="text-xs font-semibold">Preview {previewAnchor ? "on" : "off"}</span>
+                </button>
+              )}
 
               {/* Source length vs the model's limit */}
               {videoMeta?.duration ? (
@@ -1497,6 +1550,21 @@ export default function RecastStudio({
       ) : null}
 
       {compare && <CompareSlider before={compare.before} after={compare.after} onClose={() => setCompare(null)} />}
+
+      {review && (
+        <AnchorReview
+          title={`Check the anchor before the swap · ${reviewModel?.name || "Body Swap"}`}
+          frameUrl={review.frameUrl}
+          anchorUrl={review.anchorUrl}
+          direction={review.inputs.prompt || ""}
+          directionLabel="Direction (used for the anchor and the swap)"
+          approveLabel={`Approve · swap${approveCost ? ` ${approveCost}` : ""}`}
+          tries={review.anchorTries || 1}
+          onApprove={approveAnchor}
+          onRedo={redoAnchor}
+          onDiscard={discardReview}
+        />
+      )}
 
       {/* ── FULLSCREEN MEDIA MODAL ── */}
       {fullscreenUrl && (

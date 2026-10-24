@@ -53,3 +53,23 @@ export function anchorPrompt(direction = "") {
     extra ? `Also: ${extra}` : "",
   ].filter(Boolean).join(" ");
 }
+
+// Anchor preview: with previewAnchor on, a run stops once its anchor exists
+// and waits for Approve before the paid video is sent. Redo makes a new anchor
+// (new idempotency key, so it really runs again) with the edited direction,
+// keeping the extracted first frame.
+export function anchorAwaitsReview(run) {
+  return Boolean(run?.inputs?.previewAnchor && run.anchorUrl && !run.anchorApproved);
+}
+
+export function redoAnchorPatch(run, { directionKey, direction, key }) {
+  return {
+    inputs: { ...run.inputs, [directionKey]: direction ?? run.inputs?.[directionKey] ?? "" },
+    anchorUrl: null,
+    anchorRequestId: null,
+    anchorSkipped: false,
+    anchorApproved: false,
+    anchorKey: key,
+    anchorTries: (run.anchorTries || 1) + 1,
+  };
+}

@@ -14,10 +14,11 @@ import { uploadFile, videoTool, generateImage, reshootVideo, resumeRequest, canc
 import { useHandoff, sendToStudio } from "../handoff.js";
 import { useLeaveGuard, newIdempotencyKey, savePendingRun, loadPendingRun, clearPendingRun } from "../runGuard.js";
 import { costRange, addRanges, formatCostRange } from "../pricing.js";
-import { maxInputSeconds, aspectDiffers, formatSeconds, referenceSwapDuration, ANCHOR_MODEL, ANCHOR_RESOLUTION } from "../videoParts.js";
+import { maxInputSeconds, aspectDiffers, formatSeconds, referenceSwapDuration, anchorAwaitsReview, redoAnchorPatch, ANCHOR_MODEL, ANCHOR_RESOLUTION } from "../videoParts.js";
 import { ANGLE_PRESETS, DEFAULT_ANGLE, RESHOOT_MODES, DEFAULT_MODE, reshootMode, anglePreset, reangleFramePrompt, reshootPrompt, reshootFromFramePrompt } from "../reshoot.js";
 import CompareSlider from "./CompareSlider.jsx";
 import TrimPanel from "./TrimPanel.jsx";
+import AnchorReview from "./AnchorReview.jsx";
 import {
   PromptAction,
   PromptComposer,
@@ -41,6 +42,9 @@ export default function ReshootStudio({ apiKey, onGenerationComplete, onGenerati
   const [direction, setDirection] = useState("");
   const [anchorOn, setAnchorOn] = useState(true); // match-motion mode only; "New angle" always anchors
   const [mode, setMode] = useState(DEFAULT_MODE);
+  // Preview: stop once the re-angled frame exists; H3 waits for Approve.
+  const [previewAnchor, setPreviewAnchor] = useState(true);
+  const [review, setReview] = useState(null); // the paused run
   // "New angle": the clip's action in words, written by Claude from the frames
   // and editable before anything is paid for.
   const [action, setAction] = useState("");
@@ -72,6 +76,7 @@ export default function ReshootStudio({ apiKey, onGenerationComplete, onGenerati
         if (data.angle) setAngle(data.angle);
         if (typeof data.anchorOn === "boolean") setAnchorOn(data.anchorOn);
         if (data.mode) setMode(reshootMode(data.mode).id);
+        if (typeof data.previewAnchor === "boolean") setPreviewAnchor(data.previewAnchor);
         if (data.action) { setAction(data.action); setActionFor(data.actionFor || null); }
         if (Array.isArray(data.history)) setHistory(data.history);
       }
@@ -80,6 +85,7 @@ export default function ReshootStudio({ apiKey, onGenerationComplete, onGenerati
     const run = loadPendingRun(RUN_KEY);
     if (run?.inputs) {
       if (run.requestId) executeRun(run);
+      else if (anchorAwaitsReview(run)) setReview(run);
       else setInterrupted(run);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -88,9 +94,9 @@ export default function ReshootStudio({ apiKey, onGenerationComplete, onGenerati
   useEffect(() => {
     if (!loaded) return;
     try {
-      localStorage.setItem(PERSIST_KEY, JSON.stringify({ videoUrl, videoName, angle, anchorOn, mode, action, actionFor, history: history.slice(0, 30) }));
+      localStorage.setItem(PERSIST_KEY, JSON.stringify({ videoUrl, videoName, angle, anchorOn, mode, previewAnchor, action, actionFor, history: history.slice(0, 30) }));
     } catch { /* storage full */ }
-  }, [loaded, videoUrl, videoName, angle, anchorOn, mode, action, actionFor, history]);
+  }, [loaded, videoUrl, videoName, angle, anchorOn, mode, previewAnchor, action, actionFor, history]);
 
   // Length and size of the source (free probe).
   useEffect(() => {
@@ -173,6 +179,7 @@ export default function ReshootStudio({ apiKey, onGenerationComplete, onGenerati
       direction,
       mode,
       anchorOn: anchoring,
+      previewAnchor: anchoring && previewAnchor,
       action: mode === "frame" && actionFor === videoUrl ? action.trim() : "",
       sourceSeconds: videoMeta?.duration ?? null,
       sourceMeta: videoMeta ? { width: videoMeta.width, height: videoMeta.height, hasAudio: videoMeta.hasAudio } : null,
@@ -187,8 +194,10 @@ export default function ReshootStudio({ apiKey, onGenerationComplete, onGenerati
     const fromFrame = inputs.mode === "frame";
     if (fromFrame && inputs.action && !run.action) save({ action: inputs.action });
     setInterrupted(null);
+    setReview(null);
     setIsGenerating(true);
     setCancelNote(null);
+    let paused = false;
     try {
       // 0. "New angle" needs the clip's action in words (Claude, about a cent).
       if (fromFrame && !run.action) {
@@ -233,6 +242,13 @@ export default function ReshootStudio({ apiKey, onGenerationComplete, onGenerati
       }
       if (fromFrame && !anchorUrl) throw new Error("Could not re-angle the first frame");
 
+      // Preview on: stop here until the new frame is approved (or redone).
+      if (anchorAwaitsReview({ ...run, anchorUrl })) {
+        paused = true;
+        setReview({ ...run, anchorUrl });
+        return;
+      }
+
       // 2. Re-film the clip from the new angle.
       setStage("Re-shooting…");
       let res;
@@ -275,12 +291,27 @@ export default function ReshootStudio({ apiKey, onGenerationComplete, onGenerati
       console.error("[ReshootStudio]", e);
       onGenerationError?.(e.message?.slice(0, 120) || "Re-shoot failed");
     } finally {
-      clearPendingRun(RUN_KEY);
+      if (!paused) clearPendingRun(RUN_KEY);
       setIsGenerating(false);
       setRequestId(null);
       setStage("");
     }
   };
+
+  // Anchor preview actions (see AnchorReview).
+  const approveAnchor = () => executeRun(savePendingRun(RUN_KEY, { anchorApproved: true }) || { ...review, anchorApproved: true });
+  const redoAnchor = (text) => {
+    const patch = redoAnchorPatch(review, { directionKey: "direction", direction: text, key: newIdempotencyKey() });
+    setDirection(patch.inputs.direction);
+    executeRun(savePendingRun(RUN_KEY, patch) || { ...review, ...patch });
+  };
+  const discardReview = () => {
+    clearPendingRun(RUN_KEY);
+    setReview(null);
+  };
+  const approveCost = review
+    ? formatCostRange(costRange(reshootMode(review.inputs.mode).model, { duration: referenceSwapDuration(review.inputs.sourceSeconds) }))
+    : "";
 
   const cancel = async () => {
     try {
@@ -476,6 +507,16 @@ export default function ReshootStudio({ apiKey, onGenerationComplete, onGenerati
               <span className={`w-1.5 h-1.5 rounded-full ${anchorOn ? "bg-[#22d3ee]" : "bg-white/30"}`} />
               <span className="text-xs font-semibold">Anchor {anchorOn ? "on" : "off"}</span>
             </button>}
+            {anchoring && (
+              <button
+                type="button"
+                onClick={() => setPreviewAnchor((v) => !v)}
+                title="Show the re-angled frame first and send the paid video only after you approve it"
+                className={promptControlClassName({ active: previewAnchor })}
+              >
+                <span className="text-xs font-semibold">Preview {previewAnchor ? "on" : "off"}</span>
+              </button>
+            )}
             {videoMeta?.duration ? (
               <button
                 type="button"
@@ -522,6 +563,20 @@ export default function ReshootStudio({ apiKey, onGenerationComplete, onGenerati
       ) : null}
 
       {compare && <CompareSlider before={compare.before} after={compare.after} onClose={() => setCompare(null)} />}
+      {review && (
+        <AnchorReview
+          title={`Check the new angle before filming · ${anglePreset(review.inputs.angle).label}`}
+          frameUrl={review.frameUrl}
+          anchorUrl={review.anchorUrl}
+          direction={review.inputs.direction || ""}
+          directionLabel="Direction (used for the frame and the video)"
+          approveLabel={`Approve · film it${approveCost ? ` ${approveCost}` : ""}`}
+          tries={review.anchorTries || 1}
+          onApprove={approveAnchor}
+          onRedo={redoAnchor}
+          onDiscard={discardReview}
+        />
+      )}
       {fullscreenUrl && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/95" onClick={() => setFullscreenUrl(null)}>
           {/\.(png|jpe?g|webp)(\?|$)/i.test(fullscreenUrl)

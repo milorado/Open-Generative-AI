@@ -110,6 +110,29 @@ chest compressions"). Frames this ambiguous are why the box is editable.
   frame. Use "Wider", or add "keep his face in frame" in the direction box, when
   faces matter.
 
+## Built (anchor preview, 24 October 2026)
+
+Body Swap and Re-shoot stop once the anchor exists. With "Preview on" (the
+default whenever the anchor is on), the saved run pauses and a panel shows the
+source's first frame next to the anchor (`AnchorReview.jsx`):
+
+- **Approve** sends the paid video. The button shows its price; the anchor is
+  already paid for.
+- **Redo** makes a new anchor, about $0.04. It keeps the extracted frame and uses
+  a new idempotency key so the gateway really runs it again. Editing the direction
+  in the panel disables Approve until the anchor is redone with the new words.
+- **Discard** drops the run.
+
+The paused run is saved, so a reload brings the panel back. Turn Preview off to
+run straight through as before. Helpers: `anchorAwaitsReview` and `redoAnchorPatch`
+in `videoParts.js`.
+
+Checked live in Body Swap: one anchor ($0.034), the panel appeared, no swap was
+sent, the panel survived a reload, the direction edit gated Approve, and Discard
+cleared the run. Re-shoot's panel was checked with a saved paused run, which cost
+nothing. Approve and Redo were not clicked live; their paths are covered by tests
+and reuse the resume code that was tested earlier.
+
 ## Next, in order
 
 1. **Price labels in the other studios (S).** Image, Lip Sync, Audio and 3D still show

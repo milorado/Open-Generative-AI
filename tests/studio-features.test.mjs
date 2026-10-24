@@ -155,3 +155,24 @@ test('clip describer: request carries the frames, reply becomes one paragraph', 
   assert.throws(() => parseActionReply({ stop_reason: 'refusal', content: [] }), /declined/);
   assert.throws(() => parseActionReply({ content: [] }), /no description/);
 });
+
+test('anchor preview: a run pauses until approved; redo starts a fresh anchor', async () => {
+  const { anchorAwaitsReview, redoAnchorPatch } = await import('../packages/studio/src/videoParts.js');
+  const run = { inputs: { previewAnchor: true, prompt: 'old' }, frameUrl: 'https://f', anchorUrl: 'https://a', anchorRequestId: 'r1', anchorKey: 'k1' };
+  assert.equal(anchorAwaitsReview(run), true);
+  assert.equal(anchorAwaitsReview({ ...run, anchorApproved: true }), false, 'approved runs go on');
+  assert.equal(anchorAwaitsReview({ ...run, anchorUrl: null }), false, 'no anchor (skipped or failed), nothing to review');
+  assert.equal(anchorAwaitsReview({ ...run, inputs: { previewAnchor: false } }), false, 'preview off');
+  assert.equal(anchorAwaitsReview({ anchorUrl: 'https://a' }), false, 'runs saved before previews existed');
+
+  const patch = redoAnchorPatch(run, { directionKey: 'prompt', direction: 'keep the glasses', key: 'k2' });
+  assert.equal(patch.inputs.prompt, 'keep the glasses');
+  assert.equal(patch.inputs.previewAnchor, true, 'other inputs kept');
+  assert.equal(patch.anchorUrl, null);
+  assert.equal(patch.anchorRequestId, null, 'a new request, not a resume of the old one');
+  assert.equal(patch.anchorKey, 'k2', 'a new idempotency key, so the gateway really runs it again');
+  assert.equal(patch.anchorTries, 2);
+  assert.equal(patch.frameUrl, undefined, 'the extracted first frame is kept (not in the patch)');
+  assert.equal(redoAnchorPatch(run, { directionKey: 'prompt', key: 'k3' }).inputs.prompt, 'old', 'no new direction keeps the old one');
+  assert.equal(redoAnchorPatch({ ...run, anchorTries: 2 }, { directionKey: 'direction', direction: '', key: 'k4' }).anchorTries, 3);
+});
