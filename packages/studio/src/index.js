@@ -13,6 +13,7 @@ export { default as PresetsStudio } from './components/PresetsStudio';
 export { default as StoryboardStudio } from './components/StoryboardStudio';
 export { default as ThreeDStudio } from './components/ThreeDStudio';
 export { default as ReshootStudio } from './components/ReshootStudio';
+export { default as AssembleStudio } from './components/AssembleStudio';
 export { default as BatchStudio } from './components/BatchStudio';
 export { default as LibraryStudio } from './components/LibraryStudio';
 // Vibe Motion, Workflow, Agent, Design Agent, Apps and MCP CLI studios

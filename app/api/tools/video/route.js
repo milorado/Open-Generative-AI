@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server';
-import crypto from 'node:crypto';
 import { createSlot } from '@/lib/qc/input';
 import { SourceError } from '@/lib/clipping/source';
 import { FalCallError } from '@/lib/clipping/fal';
 import { probeVideo, videoFrame, trimVideo, fitVideo, remuxAudio } from '@/lib/media/tools';
-import { getLibrary, jobPolled } from '@/lib/library';
+import { recordToolResult } from '@/lib/media/record';
 import { describeAction } from '@/lib/media/describe';
 import { AnthropicError } from '@/lib/anthropic';
 
@@ -33,25 +32,7 @@ const RECORDED = {
 };
 
 function recordTool(op, result, label) {
-    const { endpoint, name } = RECORDED[op];
-    const requestId = `tool_${crypto.randomUUID()}`;
-    try {
-        const library = getLibrary();
-        library.insertJob({
-            backend: 'fal',
-            endpoint,
-            modelName: label ? `${name} · ${String(label).slice(0, 80)}` : name,
-            kind: 'video',
-            estimate: { usd: 0, basis: 'ffmpeg on the studio server (free)' },
-            priced: true,
-            status: 'running',
-            requestId,
-        });
-        jobPolled({ backend: 'fal', endpoint, kind: 'video' }, requestId, { status: 'completed', outputs: [result.url] });
-    } catch (error) {
-        console.warn(`[tools] could not record the ${op} in the library: ${error.message}`);
-    }
-    return requestId;
+    return recordToolResult({ ...RECORDED[op], label, url: result.url });
 }
 
 export async function POST(request) {

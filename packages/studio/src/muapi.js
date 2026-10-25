@@ -203,6 +203,23 @@ export async function videoTool(op, body = {}) {
     return data;
 }
 
+/** Stitches parts into one MP4 on the server (app/api/tools/assemble; free, takes a minute or two). */
+export async function assembleVideo(body) {
+    const response = await fetch(`${BASE_URL}/tools/assemble`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    });
+    const text = await response.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+    if (!response.ok) {
+        notifyAuthRequired(response.status, text);
+        throw new Error(data?.error || `Assemble failed (${response.status})`);
+    }
+    return data;
+}
+
 export async function generateI2I(apiKey, params) {
     const modelInfo = getI2IModelById(params.model);
     const endpoint = modelInfo?.endpoint || params.model;

@@ -141,6 +141,39 @@ cleared the run. Re-shoot's panel was checked with a saved paused run, which cos
 nothing. Approve and Redo were not clicked live; their paths are covered by tests
 and reuse the resume code that was tested earlier.
 
+## Built (Assemble, 25 October 2026)
+
+Not a Comfy app: the gap from the 10-tools list (MoviePy's job), done with the
+ffmpeg already in the image. A new Video tab, **Assemble**, puts clips, stills
+and title cards in order and renders one MP4 on the server
+(`lib/media/assemble.js`, `app/api/tools/assemble`, `packages/studio/src/assemble.js`):
+
+- Cuts, crossfades or dips to black (0.2–2 s, never more than half the shortest
+  part). Clips can be trimmed and muted; stills and titles hold 1–15 s / 1–10 s.
+- Title cards and per-part captions are burned in with one ASS file (Montserrat;
+  captions on a scrim, raised on tall frames). Without libass they are left out
+  with a warning; the Mac's Homebrew ffmpeg has none, the Docker image does.
+- A music bed loops to the length, fades in and out, and ducks under the clips'
+  own sound (sidechain compressor); the mix goes to -14 LUFS.
+- Two passes keep memory flat: each part is rendered alone to one size, rate and
+  sound format, then the parts are joined. Up to 20 parts and 10 minutes.
+- Library media is read from the server's own copies; other links must be public
+  https (the Clipping downloader's checks). The result goes to fal storage and is
+  recorded in the Library as a $0 job (`tool-assemble`).
+- Hand-offs: Storyboard's **Assemble** sends every panel's video (or frame as a
+  still) with dialogue as captions and the title as a title card; Cinema takes and
+  Library items have **Assemble** buttons (audio items become the music).
+
+Checked: unit tests for the timeline, request checks and ffmpeg arguments, plus a
+real render with the local ffmpeg. In the studio, a title and two Library clips
+with crossfades rendered in 3.3 s (11.9 s, 1344×768) and were saved in the
+Library. The same request in the production image burned in the title and both
+captions. Music ducking was measured on test tones: the bed drops about 12 dB
+under the clip's sound. No paid calls.
+
+Not done: speech captions from a transcript (Scribe on fal, about a cent a
+minute, as Clipping does). Captions are typed per part for now.
+
 ## Next, in order
 
 Done 24 October 2026:

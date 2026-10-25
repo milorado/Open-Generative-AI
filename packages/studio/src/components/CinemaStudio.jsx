@@ -990,6 +990,7 @@ export default function CinemaStudio({
                         ["Use as ref", "Use this still as the reference for the next shot", () => setUploadedImage(entry.url)],
                         ["Animate", "Open in Video Studio as the first frame", () => sendToStudio("video", { imageUrl: entry.url, prompt: entry.settings?.prompt })],
                         ["Swap into video", "Use as the character in Body Swap", () => sendToStudio("body-swap", { imageUrl: entry.url, imageName: `Cinema take ${entry.take || ""}`.trim() })],
+                        ["Assemble", "Add this still to the Assemble timeline", () => sendToStudio("assemble", { segments: [{ type: "still", url: entry.url, name: `Cinema take ${entry.take || ""}`.trim() }], from: "Cinema" })],
                       ].map(([label, title, action]) => (
                         <button
                           key={label}

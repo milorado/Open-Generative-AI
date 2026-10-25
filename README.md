@@ -59,6 +59,8 @@ npm run dev          # http://localhost:3000
 | **Clipping** | Long video → vertical short clips: transcription (ElevenLabs Scribe on fal), Claude-picked highlights, 9:16 / 1:1 / 4:5 crop, -14 LUFS, burned-in captions, .srt per clip. Needs ffmpeg with libass (the Docker image has it). |
 | **Lip Sync** | Portrait image + audio (or a script, for HeyGen Avatar IV) → talking video, or video + audio → re-synced video. |
 | **Body Swap** (Recast) | Drive a character image with the motion of a source video. |
+| **Re-shoot** | The same clip from a new camera angle (re-angled first frame, then MiniMax H3). |
+| **Assemble** | Clips, stills and title cards → one finished MP4: cuts, crossfades or dips to black, burned-in titles and captions, a music bed that ducks under speech, -14 LUFS. Free (ffmpeg on the server; text needs libass, which the Docker image has). Storyboard, Cinema and the Library send parts here. |
 | **Marketing** | Product image (+ optional avatar, extra references and an optional reference clip you upload) → video ad via a reference-to-video model. |
 | **Audio** | Music and speech models. |
 | **Presets** | One-click recipes: pick a preset, fill its slots and media, run. |

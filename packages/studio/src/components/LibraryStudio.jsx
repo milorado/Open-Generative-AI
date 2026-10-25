@@ -15,6 +15,7 @@ import {
   downloadUrl,
 } from "../library/client.js";
 import ModelViewer from "./ModelViewer.jsx";
+import { sendToStudio } from "../handoff.js";
 import { isViewableModel } from "../threeD.js";
 
 // Library Studio: every output of every gateway job, from every studio and
@@ -487,6 +488,21 @@ function Viewer({ item, onClose, onChange, onDeleted, onComplete, onError }) {
             <button type="button" onClick={() => downloadItem(item)} className="px-3 py-2 rounded-lg bg-white/5 text-[12px] font-semibold text-white/85 hover:bg-white/10">
               Download
             </button>
+            {["video", "image", "audio"].includes(item.kind) && (
+              <button
+                type="button"
+                title={item.kind === "audio" ? "Use as the music bed in Assemble" : "Add to the Assemble timeline"}
+                onClick={() => {
+                  sendToStudio("assemble", item.kind === "audio"
+                    ? { music: { url: item.url, itemId: item.id, name: item.title || item.model }, from: "the Library" }
+                    : { segments: [{ type: item.kind === "image" ? "still" : "clip", url: item.url, itemId: item.id, name: item.title || item.model }], from: "the Library" });
+                  onClose();
+                }}
+                className="px-3 py-2 rounded-lg bg-white/5 text-[12px] font-semibold text-white/85 hover:bg-white/10"
+              >
+                {item.kind === "audio" ? "Use in Assemble" : "Add to Assemble"}
+              </button>
+            )}
             {!confirming ? (
               <button type="button" onClick={() => setConfirming(true)} className="px-3 py-2 rounded-lg bg-white/5 text-[12px] font-semibold text-red-300/80 hover:bg-red-500/10">
                 Delete

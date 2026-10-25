@@ -9,6 +9,8 @@
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { generateImage, generateI2I, generateI2V, uploadFile, resumeRequest } from "../muapi.js";
+import { sendToStudio } from "../handoff.js";
+import { segmentsFromStoryboard } from "../assemble.js";
 import { i2vModels, getI2IModelById, getI2VModelById, getDurationsForI2VModel, getResolutionsForI2VModel } from "../models.js";
 import { SHOTS, ANGLES, MOVES, LENSES, ASPECTS, validateStoryboard, animatePrompt } from "../storyboard/schema.js";
 import {
@@ -991,6 +993,15 @@ export default function StoryboardStudio({ apiKey, droppedFiles, onFilesHandled,
   const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
   const exportJson = () => downloadText(`${slug(storyboard.title)}-storyboard-${stamp()}.json`, exportStoryboardJSON(effective, { media, cast }), "application/json");
   const exportCsv = () => downloadText(`${slug(storyboard.title)}-shotlist-${stamp()}.csv`, exportShotlistCSV(effective, media), "text/csv;charset=utf-8");
+  // Assemble: the panels' videos (or frames, as stills) in order, dialogue as captions.
+  const assembleSegments = segmentsFromStoryboard({ title: storyboard?.title, panels, media });
+  const sendToAssemble = () => sendToStudio("assemble", {
+    segments: assembleSegments,
+    replace: true,
+    captions: assembleSegments.some((s) => s.caption),
+    label: storyboard?.title || "Storyboard",
+    from: "Storyboard",
+  });
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
@@ -1026,6 +1037,7 @@ export default function StoryboardStudio({ apiKey, droppedFiles, onFilesHandled,
             <div className="flex flex-wrap gap-2">
               <button type="button" className={BTN_GHOST} onClick={exportJson} disabled={!panels.length}>Export JSON</button>
               <button type="button" className={BTN_GHOST} onClick={exportCsv} disabled={!panels.length}>Shotlist CSV</button>
+              <button type="button" className={BTN_GHOST} onClick={sendToAssemble} disabled={!assembleSegments.some((s) => s.type !== "title")} title="Stitch the panels' videos (or frames) into one video, with dialogue as captions">Assemble</button>
             </div>
           )}
         </header>
