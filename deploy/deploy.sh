@@ -214,7 +214,7 @@ EOF
     if [ "$DRY_RUN" = 1 ]; then
         say "Dry run complete: nothing was changed."
     else
-        say "Deployed ${COMMIT}. Check https://studio.contentking.ca/api/health"
+        say "Deployed ${COMMIT}. Check https://tomaclip.com/api/health"
     fi
     exit 0
 fi
@@ -245,5 +245,5 @@ EOF
 if [ "$DRY_RUN" = 1 ]; then
     say "Dry run complete: nothing was changed."
 else
-    say "Deployed ${COMMIT}. Check https://studio.contentking.ca/api/health"
+    say "Deployed ${COMMIT}. Check https://tomaclip.com/api/health"
 fi

@@ -3,7 +3,7 @@
 #   docker compose build && docker compose up -d
 #
 # Port 3100 is bound to 127.0.0.1 only: the public way in is the CloudPanel
-# nginx vhost for studio.contentking.ca (deploy/nginx-vhost.conf), like the
+# nginx vhost for tomaclip.com (deploy/nginx-vhost.conf), like the
 # spine services (Postiz :5000, Shlink :8081, Listmonk :9000, Twenty :3001).
 #
 # Locally: `cp deploy/.env.production.example .env`, fill it in, then

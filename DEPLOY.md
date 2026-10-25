@@ -1,12 +1,12 @@
 # Deploying TomaClip to the VPS
 
-Runbook for putting TomaClip at **https://studio.contentking.ca** on the
+Runbook for putting TomaClip at **https://tomaclip.com** on the
 CloudPanel VPS (129.121.77.181, Ubuntu 24.04, 4 vCPU / 7.8 GB RAM), next to the
 spine stack in `/opt/spine`. The image, container and `/opt/fal-studio` paths
 keep the old working name `fal-studio`.
 
 ```
-browser ──HTTPS──> CloudPanel nginx (studio.contentking.ca, Let's Encrypt)
+browser ──HTTPS──> CloudPanel nginx (tomaclip.com, Let's Encrypt; www -> apex)
                      │  deploy/nginx-vhost.conf, 900 s timeouts, /api never cached
                      ▼
                127.0.0.1:3100 ──> container fal-studio (node:24-alpine + ffmpeg)
@@ -28,36 +28,34 @@ Files in this kit:
 | `app/api/health/route.js` | `GET /api/health` → `{ ok: true, version }`, public, spends nothing. |
 
 **Who does what.** Steps marked **OWNER** need your accounts or a decision
-(DNS, CloudPanel, secrets, the go-ahead to deploy). Nothing in this kit has been
-run against the server yet: it was prepared with read-only inspection only.
+(DNS, CloudPanel, secrets, the go-ahead to deploy). Live since 24 October
+2026, first at studio.contentking.ca (no DNS record was ever added; that
+CloudPanel site, user `studio`, is unused) and now at tomaclip.com.
 
 ---
 
-## 1. DNS record (OWNER)
+## 1. DNS records (OWNER)
 
-> **Check first:** `contentking.ca` is served by **Cloudflare**, not Bluehost
-> (`dig NS contentking.ca` → `josh.ns.cloudflare.com`, `michelle.ns.cloudflare.com`,
-> checked 2026-10-22). Records added in Bluehost's zone editor will not take
-> effect while those are the nameservers. Add the record in Cloudflare.
+`tomaclip.com` and `tomaclip.ca` are registered with Network Solutions and use
+Bluehost's nameservers (`dig NS tomaclip.com` → `ns1.bluehost.com`,
+`ns2.bluehost.com`). In Bluehost: Domains → `tomaclip.com` → DNS → A records:
 
-Cloudflare dashboard → `contentking.ca` → **DNS** → **Records** → **Add record**:
+| Type | Host | Points to | TTL |
+| --- | --- | --- | --- |
+| A | `@` | `129.121.77.181` | default |
+| A | `www` | `129.121.77.181` | default |
 
-| Type | Name | IPv4 address | Proxy status | TTL |
-| --- | --- | --- | --- | --- |
-| A | `studio` | `129.121.77.181` | **DNS only** (grey cloud) | Auto |
+Do the same for `tomaclip.ca` (it redirects to `tomaclip.com`; see step 2).
+If DNS is ever moved to Cloudflare, use **DNS only** (grey cloud): Cloudflare's
+proxy cuts requests at 100 s (error 524), which would kill the 600 s
+storyboard planner and long clipping requests, and it would get in the way of
+the Let's Encrypt HTTP check.
 
-Use **DNS only**, like `postiz` and `crm` already are (they resolve straight
-to 129.121.77.181). Cloudflare's proxy cuts requests at 100 s (error 524),
-which would kill the 600 s storyboard planner and long clipping requests, and
-it would also get in the way of the Let's Encrypt HTTP check in step 2.
-
-(If the domain is ever moved back to Bluehost DNS: Domains → `contentking.ca` →
-DNS → Add Record → Type A, Host Record `studio`, Points To `129.121.77.181`.)
-
-Verify from the Mac before step 2 (can take a few minutes):
+Verify from the Mac before step 2 (can take a few minutes; a new `.ca` can take
+a few hours to appear at the registry):
 
 ```bash
-dig +short studio.contentking.ca      # must print 129.121.77.181
+dig +short tomaclip.com www.tomaclip.com      # must print 129.121.77.181 twice
 ```
 
 ## 2. CloudPanel site + certificate (OWNER)
@@ -73,30 +71,38 @@ not normally use; generate its password and keep it in your password manager.
 
 ```bash
 SITE_PW="$(openssl rand -base64 24 | tr -d '/+=')"; echo "site user password: $SITE_PW"
-clpctl site:add:reverse-proxy --domainName=studio.contentking.ca \
-  --reverseProxyUrl='http://127.0.0.1:3100' --siteUser=studio --siteUserPassword="$SITE_PW"
-clpctl lets-encrypt:install:certificate --domainName=studio.contentking.ca
+clpctl site:add:reverse-proxy --domainName=tomaclip.com \
+  --reverseProxyUrl='http://127.0.0.1:3100' --siteUser=tomaclip --siteUserPassword="$SITE_PW"
+clpctl lets-encrypt:install:certificate --domainName=tomaclip.com \
+  --subjectAlternativeName=www.tomaclip.com
 ```
 
 The same in the CloudPanel web UI (port 8443): **+ Add Site** → **Create a
-Reverse Proxy** → Domain Name `studio.contentking.ca`, Reverse Proxy URL
-`http://127.0.0.1:3100`, Site User `studio`, Site User Password (generated) →
+Reverse Proxy** → Domain Name `tomaclip.com`, Reverse Proxy URL
+`http://127.0.0.1:3100`, Site User `tomaclip`, Site User Password (generated) →
 **Create**. Then open the site → **SSL/TLS** → **Actions** → **New Let's
 Encrypt Certificate** → **Create and Install**.
 
 Then replace the generated vhost with the kit's version (longer timeouts, no
 caching of `/api`, 32 MB body cap, HSTS): CloudPanel → **Sites** →
-`studio.contentking.ca` → **Vhost** → select all, paste the contents of
+`tomaclip.com` → **Vhost** → select all, paste the contents of
 `deploy/nginx-vhost.conf` → **Save**. (Edit it in the panel, not in
 `/etc/nginx/sites-enabled/`: CloudPanel regenerates those files from its
-database.) The paths in it assume site user `studio`; if you chose another
-user, change `/home/studio/...` to match.
+database. Installing a certificate does not re-render the file from a changed
+template, so save the vhost in the panel after any template change.) The paths
+in it assume site user `tomaclip`; if you chose another user, change
+`/home/tomaclip/...` to match.
+
+`tomaclip.ca`, once it resolves: **+ Add Site** → **Create a Static HTML Site**
+for `tomaclip.ca`, add a Let's Encrypt certificate (with `www.tomaclip.ca`),
+and replace its vhost with a `return 301 https://tomaclip.com$request_uri;`
+server block, as `bedrockminds.com` does.
 
 Check:
 
 ```bash
 nginx -t
-curl -sI https://studio.contentking.ca | head -1     # 502 Bad Gateway is expected until step 4
+curl -sI https://tomaclip.com | head -1     # 502 Bad Gateway is expected until step 4
 ```
 
 ## 3. Secrets: `/opt/fal-studio/.env` (OWNER)
@@ -155,18 +161,18 @@ version then ends in `-dirty`). Commit first if you want a clean version.
 
 ## 5. Verify (OWNER, about 5 minutes)
 
-- [ ] `curl -s https://studio.contentking.ca/api/health` → `{"ok":true,"version":"2.0.0+<sha>"}`
-- [ ] `curl -sI http://studio.contentking.ca | head -3` → `301` to `https://`
-- [ ] `curl -s https://studio.contentking.ca/api/spend` → `{"error":"Not signed in"}` (401): the gate is on
+- [ ] `curl -s https://tomaclip.com/api/health` → `{"ok":true,"version":"2.0.0+<sha>"}`
+- [ ] `curl -sI http://tomaclip.com | head -3` → `301` to `https://`; `https://www.tomaclip.com` → `301` to `https://tomaclip.com`
+- [ ] `curl -s https://tomaclip.com/api/spend` → `{"error":"Not signed in"}` (401): the gate is on
 - [ ] On the server: `ss -ltnp | grep 3100` shows `127.0.0.1:3100` only
 - [ ] On the server: `docker ps --filter name=fal-studio` shows `(healthy)`
-- [ ] Browser: https://studio.contentking.ca redirects to `/login`; the password works; a wrong one is refused
+- [ ] Browser: https://tomaclip.com redirects to `/login`; the password works; a wrong one is refused
 - [ ] Image studio → model **FLUX Schnell** → any short prompt → Generate. An image appears (costs well under a cent)
 - [ ] The image shows up in the library after a reload (it is copied to `/opt/fal-studio/data/media`)
 - [ ] Optional, if `ANTHROPIC_API_KEY` is set: run a short Storyboard plan or a QC check on a clip
 
 If something fails: `docker compose -f /opt/fal-studio/docker-compose.yml logs --tail 100`
-and `/home/studio/logs/nginx/error.log`.
+and `/home/tomaclip/logs/nginx/error.log`.
 
 ## 6. Backups (OWNER: install the cron entry)
 
@@ -229,7 +235,7 @@ migrations, if a release adds any, are not rolled back.
 
 ```bash
 docker compose -f /opt/fal-studio/docker-compose.yml logs -f --tail 200   # app (rotated: 5 x 10 MB)
-tail -f /home/studio/logs/nginx/access.log /home/studio/logs/nginx/error.log
+tail -f /home/tomaclip/logs/nginx/access.log /home/tomaclip/logs/nginx/error.log
 docker stats fal-studio                                                   # live RAM / CPU
 ```
 
