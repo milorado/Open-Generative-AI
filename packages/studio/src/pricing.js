@@ -230,6 +230,13 @@ const P = {
   },
   'tripo-h31-image': { unit: 'model3d', usd: 0.65, bare: 0.20, textured: 0.30, textureAdd: { standard: 0, detailed: 0.10 }, detailedGeometry: 0.20, quad: 0.05, notes: NOTES.tripoH31Image, checked: '2026-10-24' },
 
+  // ── Camera Stage ───────────────────────────────────────────────────────────
+  'z-image-depth': {
+    unit: 'megapixel', usd: 0.0065,
+    notes: 'Your request will cost $0.0065 per megapixel. Prompt expansion adds $0.0025 (we never turn it on). (fal billing data, read 2026-10-26.)',
+    checked: '2026-10-26',
+  },
+
   // ── Utility (server-side, no studio picker) ────────────────────────────────
   'elevenlabs-scribe-v2': {
     unit: 'minute', usd: 0.008, length: 'media',

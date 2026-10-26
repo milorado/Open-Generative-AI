@@ -776,6 +776,36 @@ export const audioModels = [
   },
 ];
 
+// ── Camera Stage ───────────────────────────────────────────────────────────
+// Depth-guided first frames (CameraStageStudio): the stage renders an exact
+// depth map of the posed 3D model; Z-Image Turbo's ControlNet keeps that shape
+// and camera and draws the look from the prompt. The stage's depth map is
+// already white-near, so fal's own depth preprocessing stays off.
+export const stageModels = [
+  {
+    id: 'z-image-depth',
+    name: 'Z-Image Turbo ControlNet (depth)',
+    endpoint: 'z-image-depth',
+    family: 'z-image',
+    provider: 'tongyi',
+    provider_name: 'Tongyi-MAI',
+    description: 'Photoreal frame from a depth map (Camera Stage).',
+    required: ['prompt', 'image_url'],
+    inputs: {
+      prompt,
+      image_url: { name: 'image_url', title: 'Depth map', type: 'string', field: 'image' },
+      aspect_ratio: aspect(['16:9', '9:16', '1:1', '4:3']),
+      control_scale: { name: 'control_scale', title: 'Depth strength', type: 'number', minValue: 0, maxValue: 1, step: 0.05, default: 0.75 },
+    },
+    fal: {
+      id: 'fal-ai/z-image/turbo/controlnet',
+      fields: ['prompt', 'image_url', 'image_size', 'control_scale', 'control_start', 'control_end', 'preprocess', 'seed', 'output_format'],
+      defaults: { preprocess: 'none', control_scale: 0.75, output_format: 'png' },
+      size: 'image_size',
+    },
+  },
+];
+
 // ── Utility Models ────────────────────────────────────────────────────────
 // Server-side helpers that no studio lists as a model picker. Clipping
 // (lib/clipping/fal.js) transcribes with Scribe v2 for word timestamps.
@@ -895,7 +925,7 @@ export const threeDToolModels = [
 
 // Every model the fal gateway may run, keyed by endpoint.
 export const gatewayModels = Object.fromEntries(
-  [...t2iModels, ...i2iModels, ...t2vModels, ...i2vModels, ...referenceModels, ...v2vModels, ...lipsyncModels, ...translateModels, ...recastModels, ...reshootModels, ...audioModels, ...utilityModels, ...threeDModels, ...threeDToolModels]
+  [...t2iModels, ...i2iModels, ...t2vModels, ...i2vModels, ...referenceModels, ...v2vModels, ...lipsyncModels, ...translateModels, ...recastModels, ...reshootModels, ...audioModels, ...utilityModels, ...stageModels, ...threeDModels, ...threeDToolModels]
     .map((m) => [m.endpoint, m]),
 );
 

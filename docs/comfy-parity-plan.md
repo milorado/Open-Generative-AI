@@ -174,6 +174,40 @@ under the clip's sound. No paid calls.
 Not done: speech captions from a transcript (Scribe on fal, about a cent a
 minute, as Clipping does). Captions are typed per part for now.
 
+## Built (Camera Stage, 26 October 2026)
+
+The answer to Higgsfield's Blender plugin without Blender: angle control from a
+3D model, in the browser. A new 3D tab, **Camera Stage**
+(`packages/studio/src/cameraStage.js`, `components/CameraStageStudio.jsx`),
+loads a GLB from the 3D Studio (**Set up a shot**), the Library or an upload:
+
+- The model is scaled to height 1 and stood on a grey floor, so every distance
+  is in subject heights. **Turn model 90°** fixes generated models whose front
+  isn't +z. Rigged models get a pose picker (clip and time).
+- Camera: orbit, height, distance, full-frame lens, aim, roll, four frame sizes,
+  eight presets and drag/scroll in the viewport. `describeShot` turns it into
+  words ("a low-angle shot from the front, full shot, 50 mm lens") for every prompt.
+- **Snapshot · free** renders the lit view and an inverse-depth map (white near,
+  skinned meshes included) at the output size.
+- **Keep the look**: the snapshot goes to Nano Banana 2.1 / Pro or Seedream 5
+  Pro edit with "turn this render into a film still, keep the exact camera".
+- **Depth only**: the depth map goes to `fal-ai/z-image/turbo/controlnet`
+  (`z-image-depth`, $0.0065/MP, preprocess off). fal also has FLUX depth LoRA
+  ($0.04/MP) and SDXL / SD 1.5 depth ControlNets; Z-Image was the cheapest
+  photoreal one.
+- Frames go to the Video Studio (first frame plus the camera as the motion
+  prompt) or to Assemble as stills; **Reuse camera** puts the stage back.
+
+Checked: unit tests for the camera maths, depth window, prompts and the fal
+mapping. In the studio: a Tripo character turned to face the camera, a 1280×720
+snapshot and depth map, a rigged model posed mid-walk, one depth frame
+($0.0065) and one Nano Banana 2.1 frame ($0.044), both holding the stage's
+framing, and the hand-off to the Video Studio. No video was generated.
+
+Not done: textured GLBs (all local test models are untextured), several models
+or props on one stage, and camera moves (a start and end camera for first/last
+frame video).
+
 ## Next, in order
 
 Done 24 October 2026:

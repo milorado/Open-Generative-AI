@@ -170,6 +170,15 @@ A finished model can be rigged and exported:
 - **Animation presets:** $0.10 each, up to 5 per run, playable in the viewer.
 - **Export:** to FBX, GLTF, USDZ, OBJ, STL or 3MF for $0.05.
 
+**Camera Stage** (3D → Camera Stage, or **Set up a shot** on a finished model):
+frame a GLB like a real camera, then turn the shot into a photoreal first
+frame. Orbit, camera height, distance, lens (14–135 mm full-frame), aim, roll,
+16:9 / 9:16 / 1:1 / 4:3 and a pose for animated models, in a free three.js stage.
+**Keep the look** sends the lit snapshot to an image edit (Nano Banana 2.1 by
+default, about $0.04); **Depth only** sends a depth map rendered from the model
+to Z-Image Turbo ControlNet (under a cent) and takes the look from your words.
+A frame goes on to the Video Studio as the first frame, or to Assemble as a still.
+
 Plan and test notes: [docs/3d-tab-plan.md](docs/3d-tab-plan.md).
 Code: `lib/tripo/`.
 

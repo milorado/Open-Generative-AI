@@ -14,6 +14,7 @@ import { listLibrary } from "../library/client.js";
 import ModelViewer from "./ModelViewer.jsx";
 import ThreeDNextSteps from "./ThreeDNextSteps.jsx";
 import { isViewableModel } from "../threeD.js";
+import { sendToStudio } from "../handoff.js";
 
 const PERSIST_KEY = "hg_3d_studio_jobs";
 const MAX_JOBS = 30;
@@ -359,6 +360,7 @@ export default function ThreeDStudio({ apiKey, onGenerationComplete, onGeneratio
           )}
           {selected?.status === "done" && isViewableModel(selected.modelUrl) && (
             <div className="absolute top-3 right-3 flex gap-2">
+              <button type="button" className={BTN_GHOST} title="Frame this model in the Camera Stage and make a photoreal first frame" onClick={() => sendToStudio("camera-stage", { modelUrl: selected.modelUrl, name: selected.modelName || "3D model", subject: selected.prompt?.slice(0, 120) })}>Set up a shot</button>
               <a href={selected.modelUrl} download className={BTN_GHOST}>Download GLB</a>
               {selected.previewUrl && <a href={selected.previewUrl} target="_blank" rel="noreferrer" className={BTN_GHOST}>Preview image</a>}
             </div>

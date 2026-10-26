@@ -203,6 +203,13 @@ export async function videoTool(op, body = {}) {
     return data;
 }
 
+/** Camera Stage depth frame: a depth map and a prompt -> a photoreal still (stageModels). */
+export async function generateStageFrame(apiKey, params) {
+    const payload = { prompt: params.prompt, image_url: params.image_url, aspect_ratio: params.aspect_ratio };
+    if (Number.isFinite(params.control_scale)) payload.control_scale = params.control_scale;
+    return submitAndPoll(params.model || 'z-image-depth', payload, apiKey, params.onRequestId, 150, params.idempotencyKey);
+}
+
 /** Stitches parts into one MP4 on the server (app/api/tools/assemble; free, takes a minute or two). */
 export async function assembleVideo(body) {
     const response = await fetch(`${BASE_URL}/tools/assemble`, {
