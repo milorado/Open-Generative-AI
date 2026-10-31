@@ -1020,10 +1020,11 @@ export default function VideoStudio({
     const trimmedPrompt = prompt.trim();
     // What t2v / i2v models receive: @cast resolved to names and notes (no
     // video model in this studio takes extra reference images), then the
-    // Director picks. History keeps what the user typed.
-    const sentPrompt = trimmedPrompt
-      ? directedPrompt(resolveCast(trimmedPrompt, castMembers).prompt, direction, { video: true })
-      : "";
+    // Director picks (sent even with an empty prompt, e.g. a start frame plus
+    // Push In). History keeps what the user typed.
+    const sentPrompt = promptDisabled
+      ? ""
+      : directedPrompt(resolveCast(trimmedPrompt, castMembers).prompt, direction, { video: true });
 
     if (v2vMode) {
       if (!uploadedVideoUrl) {
@@ -1251,6 +1252,7 @@ export default function VideoStudio({
     onGenerationComplete,
     castMembers,
     direction,
+    promptDisabled,
   ]);
 
   // ── reset to prompt bar ───────────────────────────────────────────────────

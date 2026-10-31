@@ -1154,8 +1154,10 @@ export default function ImageStudio({
     setGenerateError(null);
 
     try {
-      // The prompt as sent: @cast resolved (castPlan), then the Director picks.
-      const sentPrompt = prompt.trim() ? directedPrompt(castPlan.prompt, direction, { video: false }) : "";
+      // The prompt as sent: @cast resolved (castPlan), then the Director picks
+      // (also with an empty edit instruction, when the model takes a prompt).
+      const takesPrompt = !imageMode || i2iInfo?.hasPrompt !== false;
+      const sentPrompt = takesPrompt ? directedPrompt(castPlan.prompt, direction, { video: false }) : "";
       const castUrls = imageMode ? await refUrls(castPlan.refs, uploadLibraryCopy, castUploads.current) : [];
       const results = await Promise.all(
         Array.from({ length: batchSize }).map(async () => {
