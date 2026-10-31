@@ -245,6 +245,8 @@ test('favorites, tags and titles; facets', () => {
     assert.equal(lib.listItems(parseListQuery({ tag: 'HERO' })).total, 1);
     assert.equal(lib.listItems(parseListQuery({ tag: 'other' })).total, 0);
     assert.equal(lib.updateItem(id, { title: '' }).title, null);
+    assert.equal(lib.updateItem(id, { notes: '  a woman in her forties,\nred wool coat\u0007  ' }).notes, 'a woman in her forties,\nred wool coat');
+    assert.equal(lib.updateItem(id, { notes: '' }).notes, null);
     assert.equal(lib.updateItem('0123456789abcdef0123', { favorite: true }), null);
     assert.equal(lib.getItem('../etc/passwd'), null);
     const facets = lib.facets();
@@ -307,7 +309,19 @@ test('a version-1 library gains the usage columns when it reopens', () => {
     const reopened = new Library(dir);
     const columns = reopened.db.prepare('PRAGMA table_info(jobs)').all().map((c) => c.name);
     assert.ok(columns.includes('actual_usd') && columns.includes('usage_tokens'));
-    assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version, 3);
+    reopened.close();
+});
+
+test('a version-2 library gains output notes when it reopens', () => {
+    const dir = path.join(tmpRoot, `d${++dirCount}`);
+    const lib = new Library(dir);
+    lib.db.exec('ALTER TABLE outputs DROP COLUMN notes; PRAGMA user_version = 2');
+    lib.close();
+    const reopened = new Library(dir);
+    const columns = reopened.db.prepare('PRAGMA table_info(outputs)').all().map((c) => c.name);
+    assert.ok(columns.includes('notes'));
+    assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version, 3);
     reopened.close();
 });
 

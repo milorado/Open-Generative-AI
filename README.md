@@ -86,6 +86,39 @@ physical camera moves). The comment block at the top of `presets.js` documents
 the format and the rules. `node --test tests/presets.test.mjs` validates every
 preset against the catalog.
 
+### Director picks and @cast
+
+Image and Video Studio have a **Director** button next to the model picker:
+genre, camera, framing, light, film stock, look, grade and an era scrubber
+(1960s–2020s), plus camera move and speed ramp in Video. Picking a genre sets
+the axes that suit it; you can change them after. The picks are added after
+your prompt, as their own paragraph, when you press Generate; the textarea
+keeps what you wrote, and each studio remembers its picks in the browser. Speed
+ramps are asked for in words only: the clip is not retimed afterwards.
+Vocabulary and builders: `packages/studio/src/director/catalog.js`.
+
+**Cast:** in the Library, open an image, give it a title and set **Cast** to
+Character, Product or Place (this adds the `cast` tag; Product and Place add
+`cast:product` / `cast:place`). Optional notes describe it in words. Then
+type `@` in an Image or Video Studio prompt and pick it, e.g.
+`@Mara holds @Glow Serum`. Images with the same title are one member with
+several pictures. At Generate:
+
+- every mention's first occurrence becomes "Mara (notes)" in the prompt;
+- on an Image Studio edit model that takes several images, the cast's pictures
+  are appended to the images you uploaded (one per member, characters first,
+  then up to three per character while slots last) and the prompt says which
+  reference image holds whom; the chips under the prompt show "pictures" or
+  "words only";
+- a picture whose backend URL has expired (BytePlus, Replicate) is re-uploaded
+  from its Library copy to fal storage once per session.
+
+Names like `Image1` or `Video2` are reserved so they can't shadow the
+`@Image1` reference handles. Code: `packages/studio/src/cast/mentions.js`,
+`components/CastPromptTextarea.jsx`, `components/DirectorControl.jsx`; tests:
+`tests/director-catalog.test.mjs`. Both are adapted from OpenField (MIT, see
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
+
 ### Batch
 
 Batch runs one preset over many rows:
@@ -298,7 +331,8 @@ node --test tests/falGateway.test.mjs
 
 Tests cover the gateway field mapping, presets, batch logic, sessions, the
 upload signer, pricing, the library and spend caps, HyperFrames export, the
-storyboard planner, clipping, QC and the Higgsfield adapter. They need no
+storyboard planner, clipping, QC, the Higgsfield adapter, and the Director
+catalog and @cast resolution. They need no
 network or API keys; the media tests use ffmpeg when it is installed.
 
 ---
@@ -341,3 +375,7 @@ by Anil Matcha and contributors, released under the MIT License. This fork keeps
 that license: the `LICENSE` file must stay in the repository and its copyright
 and permission notice must be included in all copies or substantial portions of
 the software.
+
+The Director vocabulary and @cast mentions are adapted from
+[OpenField](https://github.com/wexloops/openfield) by David Wexler / Strangeloop
+Studios (MIT). Its notice is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

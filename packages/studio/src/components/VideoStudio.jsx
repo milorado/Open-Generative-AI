@@ -8,6 +8,10 @@ import { useHandoff } from "../handoff.js";
 import CompareSlider from "./CompareSlider.jsx";
 import DrawModal from "./DrawModal.jsx";
 import ProviderBadge from "./ProviderBadge.jsx";
+import DirectorControl, { useDirection } from "./DirectorControl.jsx";
+import CastPromptTextarea, { useCast } from "./CastPromptTextarea.jsx";
+import { directedPrompt } from "../director/catalog.js";
+import { resolveCast } from "../cast/mentions.js";
 import {
   t2vModels,
   i2vModels,
@@ -38,7 +42,6 @@ import {
   PromptPopoverHeader,
   PromptDurationIcon,
   PromptQualityIcon,
-  PromptTextarea,
   promptControlClassName,
   promptMediaButtonClassName,
 } from "./prompt/PromptComposer.jsx";
@@ -387,6 +390,10 @@ export default function VideoStudio({
   // ── prompt ──
   const [prompt, setPrompt] = useState("");
   const [promptDisabled, setPromptDisabled] = useState(false);
+
+  // ── director picks and cast (compiled into the prompt at submit) ──
+  const [direction, setDirection] = useDirection("tomaclip_director_video_v1");
+  const { members: castMembers, refresh: refreshCast } = useCast();
 
   // ── refs ──
   const containerRef = useRef(null);
@@ -1011,6 +1018,12 @@ export default function VideoStudio({
     const currentModel = getCurrentModel();
     const isExtendMode = currentModel?.requiresRequestId;
     const trimmedPrompt = prompt.trim();
+    // What t2v / i2v models receive: @cast resolved to names and notes (no
+    // video model in this studio takes extra reference images), then the
+    // Director picks. History keeps what the user typed.
+    const sentPrompt = trimmedPrompt
+      ? directedPrompt(resolveCast(trimmedPrompt, castMembers).prompt, direction, { video: true })
+      : "";
 
     if (v2vMode) {
       if (!uploadedVideoUrl) {
@@ -1104,7 +1117,7 @@ export default function VideoStudio({
         } else {
           i2vParams.image_url = uploadedImageUrl;
         }
-        if (trimmedPrompt) i2vParams.prompt = trimmedPrompt;
+        if (sentPrompt) i2vParams.prompt = sentPrompt;
         i2vParams.aspect_ratio = selectedAr;
         const i2vModel = i2vModels.find((m) => m.id === selectedModel);
         if (uploadedEndImageUrl && i2vModel?.lastImageField) {
@@ -1150,7 +1163,7 @@ export default function VideoStudio({
       } else {
         // T2V (including extend mode)
         const params = { model: selectedModel };
-        if (trimmedPrompt) params.prompt = trimmedPrompt;
+        if (sentPrompt) params.prompt = sentPrompt;
 
         if (isExtendMode) {
           params.request_id = lastGenerationId;
@@ -1236,6 +1249,8 @@ export default function VideoStudio({
     addToLocalHistory,
     showVideoInCanvas,
     onGenerationComplete,
+    castMembers,
+    direction,
   ]);
 
   // ── reset to prompt bar ───────────────────────────────────────────────────
@@ -1762,10 +1777,13 @@ export default function VideoStudio({
 
             {/* Prompt textarea */}
             <div className="flex-1 flex flex-col gap-1">
-              <PromptTextarea
+              <CastPromptTextarea
                 ref={textareaRef}
                 value={prompt}
                 onChange={handlePromptInput}
+                onValueChange={setPrompt}
+                onFocus={() => refreshCast()}
+                members={v2vMode ? [] : castMembers}
                 placeholder={promptPlaceholder}
                 disabled={promptDisabled}
               />
@@ -2010,6 +2028,16 @@ export default function VideoStudio({
                     </PromptPopover>
                   )}
                 </div>
+              )}
+
+              {!v2vMode && !promptDisabled && (
+                <DirectorControl
+                  value={direction}
+                  onChange={setDirection}
+                  video
+                  open={openDropdown === "director"}
+                  onToggle={toggleDropdown("director")}
+                />
               )}
 
               {canUploadImageReference && (

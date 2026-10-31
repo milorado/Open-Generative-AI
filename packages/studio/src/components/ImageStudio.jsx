@@ -5,6 +5,10 @@ import { generateImage, generateI2I, uploadFile } from "../muapi.js";
 import { costRange, scaleRange, formatCostRange } from "../pricing.js";
 import DrawModal from "./DrawModal.jsx";
 import ProviderBadge from "./ProviderBadge.jsx";
+import DirectorControl, { useDirection } from "./DirectorControl.jsx";
+import CastPromptTextarea, { useCast } from "./CastPromptTextarea.jsx";
+import { directedPrompt } from "../director/catalog.js";
+import { refUrls, resolveCast } from "../cast/mentions.js";
 import {
   t2iModels,
   i2iModels,
@@ -33,7 +37,6 @@ import {
   PromptPopover,
   PromptPopoverHeader,
   PromptQualityIcon,
-  PromptTextarea,
   promptControlClassName,
   promptMediaButtonClassName,
 } from "./prompt/PromptComposer.jsx";
@@ -795,6 +798,11 @@ export default function ImageStudio({
   // Use prop history if provided, otherwise local
   const history = historyItems ?? localHistory;
 
+  // ── Director picks and cast (compiled into the prompt at submit) ────────
+  const [direction, setDirection] = useDirection("tomaclip_director_image_v1");
+  const { members: castMembers, refresh: refreshCast } = useCast();
+  const castUploads = useRef(new Map()); // Library item id → fal URL of its re-uploaded copy
+
   // ── Refs ────────────────────────────────────────────────────────────────
   const textareaRef = useRef(null);
   const dropdownRef = useRef(null);
@@ -1095,13 +1103,31 @@ export default function ImageStudio({
     setMaxImages(1);
   };
 
+  // @cast in the prompt: on an edit model that takes several images, cast
+  // pictures fill the slots left after the user's uploads; otherwise only
+  // their names and notes go into the prompt.
+  const i2iInfo = imageMode ? getI2IModelById(selectedModelId) : null;
+  const castSlots = i2iInfo && !i2iInfo.swapField && i2iInfo.imageField === "images_list"
+    ? Math.max(0, getMaxImagesForI2IModel(selectedModelId) - uploadedImageUrls.length)
+    : 0;
+  const castPlan = resolveCast(prompt.trim(), castMembers, { slots: castSlots, offset: uploadedImageUrls.length });
+
   // Price on the button: one image across the backends that can run it, times
   // the batch (model ids are the gateway endpoints).
   const costLabel = formatCostRange(scaleRange(costRange(selectedModelId, {
     aspect_ratio: selectedAr,
     ...(currentQualityField && selectedQuality ? { [currentQualityField]: selectedQuality } : {}),
-    ...(imageMode ? { images_list: uploadedImageUrls } : {}),
+    ...(imageMode ? { images_list: [...uploadedImageUrls, ...castPlan.refs] } : {}),
   }), batchSize));
+
+  // A cast picture whose backend URL expired goes to fal storage from its Library copy.
+  const uploadLibraryCopy = async (localUrl) => {
+    const response = await fetch(localUrl);
+    if (!response.ok) throw new Error(`Could not read a cast picture from the Library (${response.status})`);
+    const blob = await response.blob();
+    const name = localUrl.split("/").pop() || "cast.png";
+    return uploadFile(apiKey, new File([blob], name, { type: blob.type || "image/png" }));
+  };
 
   // ── Generation ───────────────────────────────────────────────────────────
   const handleGenerate = async () => {
@@ -1128,17 +1154,20 @@ export default function ImageStudio({
     setGenerateError(null);
 
     try {
+      // The prompt as sent: @cast resolved (castPlan), then the Director picks.
+      const sentPrompt = prompt.trim() ? directedPrompt(castPlan.prompt, direction, { video: false }) : "";
+      const castUrls = imageMode ? await refUrls(castPlan.refs, uploadLibraryCopy, castUploads.current) : [];
       const results = await Promise.all(
         Array.from({ length: batchSize }).map(async () => {
           if (imageMode) {
             const genParams = {
               model: selectedModelId,
-              images_list: uploadedImageUrls,
+              images_list: [...uploadedImageUrls, ...castUrls],
               image_url: uploadedImageUrls[0],
               aspect_ratio: selectedAr,
             };
             if (swapImageUrl) genParams.swap_url = swapImageUrl;
-            if (prompt.trim()) genParams.prompt = prompt.trim();
+            if (sentPrompt) genParams.prompt = sentPrompt;
             if (currentQualityField && selectedQuality) {
               genParams[currentQualityField] = selectedQuality;
             }
@@ -1147,7 +1176,7 @@ export default function ImageStudio({
           } else {
             const genParams = {
               model: selectedModelId,
-              prompt: prompt.trim(),
+              prompt: sentPrompt,
               aspect_ratio: selectedAr,
             };
             if (currentQualityField && selectedQuality) {
@@ -1366,10 +1395,14 @@ export default function ImageStudio({
             </div>
 
             {/* Input prompt text area */}
-            <PromptTextarea
+            <CastPromptTextarea
               ref={textareaRef}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
+              onValueChange={setPrompt}
+              onFocus={() => refreshCast()}
+              members={castMembers}
+              refSlots={castSlots}
               placeholder={placeholderText}
             />
           </div>
@@ -1544,6 +1577,17 @@ export default function ImageStudio({
                   +
                 </button>
               </div>
+
+              <DirectorControl
+                value={direction}
+                onChange={setDirection}
+                video={false}
+                open={dropdownOpen === "director"}
+                onToggle={(e) => {
+                  e.stopPropagation();
+                  setDropdownOpen((o) => (o === "director" ? null : "director"));
+                }}
+              />
 
               {/* Draw button */}
               <button
