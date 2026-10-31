@@ -486,6 +486,93 @@ test('review: reviewClip without a key is skipped with a reason; with a mocked s
     assert.equal(unknown.skipped, true);
 });
 
+// ── B1 flags: other brand, source person kept, brand missing, CTA late ──────
+
+const B1_CODES = ['OTHER_BRAND_ON_SCREEN', 'SOURCE_PERSON_KEPT', 'BRAND_MISSING', 'CTA_LATE'];
+
+test('b1 flags: codes, tiers, brand wiring and next variables', () => {
+    assert.equal(REVIEW_RULES.OTHER_BRAND_ON_SCREEN.tier, 'A');
+    assert.equal(REVIEW_RULES.SOURCE_PERSON_KEPT.tier, 'A');
+    assert.equal(REVIEW_RULES.BRAND_MISSING.tier, 'B'); // warnings: hold, never regen
+    assert.equal(REVIEW_RULES.CTA_LATE.tier, 'B');
+    for (const code of B1_CODES) {
+        assert.equal(REVIEW_RULES[code].source, 'frames', code);
+        assert.ok(NEXT_VARIABLE[code], `${code}: next variable`);
+    }
+    for (const b of Object.values(BRANDS)) {
+        for (const code of B1_CODES) assert.ok(b.rules.includes(code), `${b.id}: ${code}`);
+    }
+    const generic = getBrand('');
+    assert.ok(generic.rules.includes('OTHER_BRAND_ON_SCREEN') && generic.rules.includes('SOURCE_PERSON_KEPT'));
+    assert.ok(!generic.rules.includes('BRAND_MISSING') && !generic.rules.includes('CTA_LATE')); // no brand to miss
+});
+
+test('b1 flags: final-cut rules only on a finished cut, source-person only on a recreate remix', () => {
+    const ls = getBrand('life-safe');
+    const raw = visionRules(ls, {});
+    assert.ok(raw.includes('OTHER_BRAND_ON_SCREEN'));
+    for (const code of ['SOURCE_PERSON_KEPT', 'BRAND_MISSING', 'CTA_LATE']) assert.ok(!raw.includes(code), code);
+    const final = visionRules(ls, { finalCut: true });
+    assert.ok(final.includes('BRAND_MISSING') && final.includes('CTA_LATE'));
+    assert.ok(!final.includes('SOURCE_PERSON_KEPT'));
+    assert.ok(visionRules(ls, { remix: 'recreate' }).includes('SOURCE_PERSON_KEPT'));
+    assert.ok(!visionRules(ls, { remix: 'format' }).includes('SOURCE_PERSON_KEPT')); // no source footage used
+});
+
+test('b1 flags: the request tells the reviewer about the cut, the remix and the brand site', () => {
+    const brand = getBrand('life-safe');
+    const codes = visionRules(brand, { finalCut: true, remix: 'recreate' });
+    const { body } = buildReviewRequest({ frames: fakeFrames, prompt: 'p', brand, codes, meta: { duration: 12 }, finalCut: true, remix: 'recreate' });
+    const last = body.messages[0].content.at(-1).text;
+    assert.match(last, /Brand site \(the booking call to action points here\): lifesafe\.ca/);
+    assert.match(last, /This is a finished cut/);
+    assert.match(last, /recreates the shots and timing of a source video/);
+    for (const code of B1_CODES) assert.match(body.system, new RegExp(`- ${code}:`));
+    // The product a prompt features (e.g. a UGC product reference) is never "another brand".
+    assert.match(body.system, /The product or brand the prompt itself features .* is the clip's own brand and passes/);
+    assert.deepEqual(body.output_config.format.schema.properties.rules.items.properties.code.enum, codes);
+    const plain = buildReviewRequest({ frames: fakeFrames, prompt: 'p', brand, codes: visionRules(brand, {}), meta: {} }).body.messages[0].content.at(-1).text;
+    assert.ok(!/finished cut|remix/.test(plain));
+});
+
+test('b1 flags: gate — another brand regens, an unsure source person holds, a missing or late CTA advises', () => {
+    const other = gate({ lint: lintFixture(), review: reviewFixture({ OTHER_BRAND_ON_SCREEN: vision('OTHER_BRAND_ON_SCREEN', 'fail', 'medium') }, 'life-safe') });
+    assert.equal(other.decision, 'regen');
+    assert.equal(other.next_variable, NEXT_VARIABLE.OTHER_BRAND_ON_SCREEN);
+
+    const person = gate({ lint: lintFixture(), review: reviewFixture({ SOURCE_PERSON_KEPT: vision('SOURCE_PERSON_KEPT', 'unsure', 'low') }, 'life-safe') });
+    assert.equal(person.decision, 'hold');
+    assert.equal(person.qc_status, 'flag');
+    assert.equal(person.columns.qc_fail_reason, 'SOURCE_PERSON_KEPT');
+
+    const kept = gate({ lint: lintFixture(), review: reviewFixture({ SOURCE_PERSON_KEPT: vision('SOURCE_PERSON_KEPT', 'fail', 'high') }, 'life-safe') });
+    assert.equal(kept.decision, 'regen');
+    assert.equal(kept.next_variable, NEXT_VARIABLE.SOURCE_PERSON_KEPT);
+
+    for (const code of ['BRAND_MISSING', 'CTA_LATE']) {
+        const g = gate({ lint: lintFixture(), review: reviewFixture({ [code]: vision(code, 'fail', 'high') }, 'life-safe') });
+        assert.equal(g.decision, 'hold', code);
+        assert.equal(g.qc_status, 'pass', code); // an advisory, not a Tier-A flag
+        assert.equal(g.next_variable, NEXT_VARIABLE[code]);
+    }
+});
+
+test('b1 flags: QC input and batch rows carry final_cut and remix', () => {
+    const input = validateQcInput({ url: 'https://x.com/a.mp4', final_cut: true, remix: 'recreate' });
+    assert.equal(input.finalCut, true);
+    assert.equal(input.remix, 'recreate');
+    assert.equal(validateQcInput({ url: 'https://x.com/a.mp4', remix: 'none' }).remix, '');
+    assert.match(validateQcInput({ url: 'https://x.com/a.mp4', remix: 'copy' }).error, /remix must be/);
+    assert.match(validateQcInput({ url: 'https://x.com/a.mp4', final_cut: 'yes' }).error, /final_cut must be true or false/);
+
+    const body = qcRequestBody({ columns: ['id', 'final_cut', 'Remix'], record: { id: 'a', final_cut: 'yes', Remix: 'Recreate' }, run: { id: 'a', params: { prompt: 'P' } }, url: 'https://a/b.mp4', brand: 'life-safe' });
+    assert.equal(body.final_cut, true);
+    assert.equal(body.remix, 'recreate');
+    const none = qcRequestBody({ columns: ['id', 'remix'], record: { id: 'a', remix: 'whatever' }, run: { id: 'a', params: {} }, url: 'https://a/b.mp4', brand: '' });
+    assert.equal(none.final_cut, undefined);
+    assert.equal(none.remix, undefined);
+});
+
 // ── Input, slot ─────────────────────────────────────────────────────────────
 
 test('input: https only; http://localhost only outside production; private hosts refused', () => {
@@ -505,7 +592,7 @@ test('input: https only; http://localhost only outside production; private hosts
 
 test('input: body validation', () => {
     const ok = validateQcInput({ url: 'https://x.com/a.mp4', prompt: ' p ', brand: 'life-safe', loop: true, transcript: 't' }, { nodeEnv: 'production' });
-    assert.deepEqual(ok, { url: 'https://x.com/a.mp4', prompt: 'p', transcript: 't', disclosure: '', id: 'clip', brand: 'life-safe', loop: true, allowSilent: false });
+    assert.deepEqual(ok, { url: 'https://x.com/a.mp4', prompt: 'p', transcript: 't', disclosure: '', id: 'clip', brand: 'life-safe', loop: true, allowSilent: false, finalCut: false, remix: '' });
     assert.equal(validateQcInput({ url: 'https://x.com/a.mp4', brand: 'none' }).brand, '');
     assert.match(validateQcInput({ url: 'https://x.com/a.mp4', brand: 'acme' }).error, /brand must be one of/);
     assert.match(validateQcInput({ url: 'https://x.com/a.mp4', loop: 'yes' }).error, /loop must be true or false/);
@@ -780,6 +867,18 @@ test('integration: runQc downloads, lints, skips review without a key and cleans
         assert.equal(out.decision.decision, 'regen');
         assert.equal(out.columns.decision, 'regen');
         assert.equal(out.columns.next_variable, 'add stated closing action + final frame');
+
+        // final_cut / remix reach the reviewer through runQc -> reviewClip -> visionRules.
+        let codes;
+        const send = async (req) => {
+            codes = req.body.output_config.format.schema.properties.rules.items.properties.code.enum;
+            return reply({ rules: codes.map((code) => ({ code, result: 'pass', confidence: 'high', evidence: 'ok' })), next_variable: '', summary: 'ok' });
+        };
+        const remixInput = validateQcInput({ url: 'https://cdn.example.com/tail.mp4', brand: 'life-safe', final_cut: true, remix: 'recreate' }, { nodeEnv: 'production' });
+        await runQc(remixInput, { fetchImpl, send });
+        for (const code of ['SOURCE_PERSON_KEPT', 'BRAND_MISSING', 'CTA_LATE', 'OTHER_BRAND_ON_SCREEN']) assert.ok(codes.includes(code), code);
+        await runQc(input, { fetchImpl, send });
+        for (const code of ['SOURCE_PERSON_KEPT', 'BRAND_MISSING', 'CTA_LATE']) assert.ok(!codes.includes(code), code);
 
         const notVideo = async () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'video/mp4' } });
         await assert.rejects(runQc(input, { fetchImpl: notVideo }), (e) => e.status === 422 && /not a readable video/.test(e.message));

@@ -17,7 +17,14 @@
 //                maps: 'images_list' | 'image_url' | 'last_image' | 'video_url' | 'video_files' | 'audio_url'
 //   settings:    fixed params sent with the run (aspect_ratio, duration, resolution, ...)
 //   source:      the skill it was distilled from, if any
+//   remix?:      ['recreate', 'format'] or a subset: the remix modes it offers (remix.js)
+//   firstAid?:   first-aid format metadata (firstAid.js): AI label, disclosure plan,
+//                clinician-review flag, autoPublish: false, finishing notes
 // }
+// Optional slot keys:
+//   required:  the run refuses to start while the slot is empty (no default)
+//   finishing: carried to the edit (end card, captions, on-screen list), never
+//              sent to the model and never in the template
 //
 // House rules carried over from the skills, so every template follows them:
 // - Write the visible: muscles, breath, eyes, light sources and physical moves,
@@ -31,6 +38,7 @@
 //   degrees from the 84/63/47/29 table; white balance in Kelvin.
 
 import { HEYGEN_LANGUAGES } from '../models.js';
+import { firstAidPresets } from './firstAid.js';
 
 export const presets = [
   // ── Image ────────────────────────────────────────────────────────────────
@@ -502,4 +510,7 @@ Everything in the continuity anchors holds in every frame; only the action chang
     settings: { voice: 'Rachel', stability: 0.35, similarity_boost: 0.8 },
     source: 'localize-and-fanout',
   },
+
+  // ── First-aid formats (firstAid.js: shared form, AI label, clinician review) ──
+  ...firstAidPresets,
 ];

@@ -24,6 +24,7 @@ import {
     translateModels,
     audioModels,
 } from '../models.js';
+import { REMIX_MODES } from './remix.js';
 
 // Fills {{slot}} placeholders; unknown or empty slots become ''.
 export function renderTemplate(template, slots = {}) {
@@ -96,6 +97,10 @@ export function validatePreset(preset) {
             return `slot ${s.key} map must cover every option of a select`;
         }
         if (s.param && !/^[a-z_]+$/.test(s.param)) return `slot ${s.key} has bad param ${s.param}`;
+        if (s.finishing && s.param) return `slot ${s.key} cannot be both a finishing and a param slot`;
+    }
+    for (const mode of preset.remix || []) {
+        if (!REMIX_MODES[mode]) return `unknown remix mode ${mode}`;
     }
     for (const [, key] of (preset.template || '').matchAll(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g)) {
         if (!slotKeys.has(key)) return `template uses undefined slot ${key}`;
@@ -163,11 +168,19 @@ function paramSlotValues(preset, values) {
     return out;
 }
 
+// Required slots the values leave empty (finishing slots included: they are
+// not sent, but the run is not complete without them).
+export function missingSlots(preset, values = {}) {
+    return (preset.slots || []).filter((s) => s.required && !String(values[s.key] ?? '').trim());
+}
+
 // Resolves the exact params a preset run sends, without sending them.
 export function buildPresetParams(preset, { slots = {}, media = {}, overrides = {} } = {}) {
     const missing = (preset.media || []).filter((m) => m.required && isMissing(media[m.key]));
     if (missing.length) throw new Error(`Missing ${missing.map((m) => m.label).join(', ')}`);
     const values = { ...defaultSlotValues(preset), ...slots };
+    const empty = missingSlots(preset, values);
+    if (empty.length) throw new Error(`Fill in ${empty.map((s) => s.label).join('; ')}`);
     return {
         model: preset.model,
         prompt: renderTemplate(preset.template || '', values),

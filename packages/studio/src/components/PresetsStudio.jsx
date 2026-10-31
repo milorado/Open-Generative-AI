@@ -642,6 +642,18 @@ export default function PresetsStudio({ apiKey, droppedFiles, onFilesHandled, on
                 <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{preset.name}</h1>
                 <p className="text-[13px] text-white/55 mt-1 leading-relaxed">{preset.description}</p>
                 {preset.source && <p className="text-[11px] text-white/30 mt-1.5">Distilled from the {preset.source} skill</p>}
+                {preset.firstAid && (
+                  <div className="mt-3 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Chip tone="accent">{preset.firstAid.aiLabel}</Chip>
+                      <Chip>Needs clinician review before publish</Chip>
+                      <Chip>Never auto-publishes</Chip>
+                    </div>
+                    <p className="text-[11px] text-white/50 leading-relaxed">
+                      Protocol points come only from you and your clinician (Canadian protocols). Disclosure: {preset.firstAid.disclosure}.
+                    </p>
+                  </div>
+                )}
               </header>
 
               <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,440px)] gap-6">

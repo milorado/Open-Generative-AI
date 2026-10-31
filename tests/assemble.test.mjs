@@ -195,7 +195,7 @@ test('render: two clips, a still and a title with a dissolve and ducked music (l
         assert.ok(Math.abs(result.duration - 4.6) < 0.1, `duration ${result.duration}`);
         assert.deepEqual([result.width, result.height], [320, 180], 'the first clip sets the frame');
         assert.equal(result.parts, 4);
-        const streams = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', out]).toString().trim().split('\n');
+        const streams = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', out]).toString().trim().split(/\r?\n/);
         assert.deepEqual(streams.sort(), ['audio', 'video']);
     } finally {
         if (before === undefined) delete process.env.DATA_DIR;

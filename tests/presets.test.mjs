@@ -19,6 +19,11 @@ function sampleMedia(preset) {
     return Object.fromEntries((preset.media || []).map((m) => [m.key, SAMPLE_URL[m.accept]]));
 }
 
+// Required slots have no default (owner-filled); give them a sample value.
+function sampleSlots(preset) {
+    return Object.fromEntries((preset.slots || []).filter((s) => s.required).map((s) => [s.key, `sample ${s.key}`]));
+}
+
 test('every preset is valid and ids are unique', () => {
     const ids = new Set();
     for (const preset of presets) {
@@ -29,8 +34,8 @@ test('every preset is valid and ids are unique', () => {
     }
 });
 
-test('the library is 12-24 presets and covers every kind', () => {
-    assert.ok(presets.length >= 12 && presets.length <= 24, `${presets.length} presets`);
+test('the library is 12-40 presets and covers every kind', () => {
+    assert.ok(presets.length >= 12 && presets.length <= 40, `${presets.length} presets`);
     const kinds = new Set(presets.map((p) => p.kind));
     for (const kind of KINDS) assert.ok(kinds.has(kind), `no preset of kind ${kind}`);
 });
@@ -72,8 +77,9 @@ test('slots are well-formed and all used by the template', () => {
         for (const slot of preset.slots || []) {
             const where = `${preset.id}.${slot.key}`;
             assert.ok(slot.label, `${where}: label`);
-            // Param slots set a request field instead of filling the template.
-            if (slot.param) assert.ok(!used.has(slot.key), `${where}: param slot is also in the template`);
+            // Param slots set a request field instead of filling the template;
+            // finishing slots go to the edit and never reach the model.
+            if (slot.param || slot.finishing) assert.ok(!used.has(slot.key), `${where}: param/finishing slot is also in the template`);
             else assert.ok(used.has(slot.key), `${where}: slot is never used in the template`);
             if (slot.type === 'select') {
                 assert.ok(slot.options.every((o) => typeof o === 'string' && o.trim()), `${where}: options`);
@@ -123,12 +129,14 @@ test('prompt-less models get an empty template and no slots', () => {
 
 test('every preset renders a complete prompt from its defaults', () => {
     for (const preset of presets) {
-        const params = buildPresetParams(preset, { media: sampleMedia(preset) });
+        const slots = sampleSlots(preset);
+        const params = buildPresetParams(preset, { slots, media: sampleMedia(preset) });
         assert.ok(!/\{\{|\}\}/.test(params.prompt), `${preset.id}: unfilled placeholder`);
         assert.equal(params.model, preset.model);
         if (presetTakesPrompt(preset)) {
             for (const slot of preset.slots) {
-                if (slot.default && !slot.param) assert.ok(params.prompt.includes(slot.default.trim()), `${preset.id}: default of ${slot.key} missing`);
+                if (slot.required && !slot.finishing) assert.ok(params.prompt.includes(slots[slot.key]), `${preset.id}: ${slot.key} missing`);
+                if (slot.default && !slot.param && !slot.finishing) assert.ok(params.prompt.includes(slot.default.trim()), `${preset.id}: default of ${slot.key} missing`);
             }
         }
     }

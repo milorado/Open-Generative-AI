@@ -41,7 +41,7 @@ const cell = (columns, record, name) => {
 const truthy = (v) => /^(true|1|yes|y|loop)$/i.test(String(v).trim());
 
 // The POST /api/qc body for a finished row. Optional row columns feed it:
-// loop, allow_silent, transcript, disclosure.
+// loop, allow_silent, transcript, disclosure, final_cut, remix.
 export function qcRequestBody({ columns, record, run, url, brand }) {
     const body = { url, id: run?.id || cell(columns, record, 'id') || undefined, prompt: run?.params?.prompt || run?.prompt || '' };
     if (brand) body.brand = brand;
@@ -51,6 +51,9 @@ export function qcRequestBody({ columns, record, run, url, brand }) {
     if (transcript) body.transcript = transcript;
     const disclosure = cell(columns, record, 'disclosure');
     if (disclosure) body.disclosure = disclosure;
+    if (truthy(cell(columns, record, 'final_cut'))) body.final_cut = true;
+    const remix = cell(columns, record, 'remix').toLowerCase();
+    if (remix === 'recreate' || remix === 'format') body.remix = remix;
     return body;
 }
 
