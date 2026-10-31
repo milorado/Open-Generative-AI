@@ -528,6 +528,8 @@ test('b1 flags: the request tells the reviewer about the cut, the remix and the 
     assert.match(last, /This is a finished cut/);
     assert.match(last, /recreates the shots and timing of a source video/);
     for (const code of B1_CODES) assert.match(body.system, new RegExp(`- ${code}:`));
+    // The product a prompt features (e.g. a UGC product reference) is never "another brand".
+    assert.match(body.system, /The product or brand the prompt itself features .* is the clip's own brand and passes/);
     assert.deepEqual(body.output_config.format.schema.properties.rules.items.properties.code.enum, codes);
     const plain = buildReviewRequest({ frames: fakeFrames, prompt: 'p', brand, codes: visionRules(brand, {}), meta: {} }).body.messages[0].content.at(-1).text;
     assert.ok(!/finished cut|remix/.test(plain));
