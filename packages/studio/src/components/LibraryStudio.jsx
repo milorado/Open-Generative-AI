@@ -17,6 +17,7 @@ import {
 import ModelViewer from "./ModelViewer.jsx";
 import { sendToStudio } from "../handoff.js";
 import { isViewableModel } from "../threeD.js";
+import { CAST_KINDS, castKindFromTags, castNameProblem, withCastTag } from "../cast/mentions.js";
 
 // Library Studio: every output of every gateway job, from every studio and
 // device (server-side, app/api/library), with filters, favorites, tags, a
@@ -329,6 +330,52 @@ function HyperframesPanel({ item, media, onDone, onError }) {
   );
 }
 
+// Cast: an image with a title and the "cast" tag can be @mentioned by its
+// title in Image and Video Studio prompts (packages/studio/src/cast/mentions.js).
+function CastEditor({ item, title, onPatch }) {
+  const kind = castKindFromTags(item.tags || []);
+  const [notes, setNotes] = useState(item.notes || "");
+  useEffect(() => setNotes(item.notes || ""), [item.id, item.notes]);
+  const problem = kind ? castNameProblem(title) : null;
+  const field = "w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[12px] text-white placeholder:text-white/25 focus:outline-none focus:border-[#22d3ee]/50";
+  return (
+    <div>
+      <p className="text-[10px] font-bold uppercase tracking-wider text-white/40 mb-1.5">Cast</p>
+      <select
+        value={kind || ""}
+        onChange={(e) => onPatch({ tags: withCastTag(item.tags || [], e.target.value || null) })}
+        className={field}
+        aria-label="Cast role"
+      >
+        <option value="" className="bg-[#0a0a0b]">Not in the cast</option>
+        {CAST_KINDS.map((k) => (
+          <option key={k} value={k} className="bg-[#0a0a0b]">{k.charAt(0).toUpperCase() + k.slice(1)}</option>
+        ))}
+      </select>
+      {kind && (
+        <div className="mt-2 space-y-1.5">
+          {problem ? (
+            <p className="text-[11px] text-amber-300/80">{problem}</p>
+          ) : (
+            <p className="text-[11px] text-white/45">
+              Type <span className="text-[#22d3ee]">@{title.trim()}</span> in an Image or Video Studio prompt. Images with the same title are one cast member with several pictures.
+            </p>
+          )}
+          <textarea
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            onBlur={() => notes !== (item.notes || "") && onPatch({ notes })}
+            maxLength={1000}
+            rows={3}
+            placeholder="What the prompt says about them, e.g. a woman in her forties, short grey hair, red wool coat"
+            className={`${field} resize-y`}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Viewer({ item, onClose, onChange, onDeleted, onComplete, onError }) {
   const [title, setTitle] = useState(item.title || "");
   const [confirming, setConfirming] = useState(false);
@@ -472,6 +519,8 @@ function Viewer({ item, onClose, onChange, onDeleted, onComplete, onError }) {
             <p className="text-[10px] font-bold uppercase tracking-wider text-white/40 mb-1.5">Tags</p>
             <TagEditor tags={item.tags || []} onChange={(tags) => patch({ tags })} />
           </div>
+
+          {item.kind === "image" && <CastEditor item={item} title={title} onPatch={patch} />}
 
           {item.copyStatus === "error" || item.copyStatus === "skipped" ? (
             <p className="text-[11px] text-amber-300/80 break-words">

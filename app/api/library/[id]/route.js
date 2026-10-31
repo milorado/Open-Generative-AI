@@ -4,7 +4,7 @@ import { scheduleCopies } from '@/lib/library/copy';
 
 // /api/library/<id>
 //   GET                        one item
-//   PATCH { favorite?, tags?, title?, retryCopy? }   -> the updated item
+//   PATCH { favorite?, tags?, title?, notes?, retryCopy? }   -> the updated item
 //   DELETE                     removes the item's row and its local file in
 //                              DATA_DIR/media. Nothing is deleted on fal (or any
 //                              backend), and the job stays in the spend ledger.
@@ -38,7 +38,10 @@ export async function PATCH(request, { params }) {
     if (body.title !== undefined && body.title !== null && typeof body.title !== 'string') {
         return NextResponse.json({ error: 'title must be a string or null' }, { status: 400 });
     }
-    const item = library.updateItem(id, { favorite: body.favorite, tags: body.tags, title: body.title });
+    if (body.notes !== undefined && body.notes !== null && typeof body.notes !== 'string') {
+        return NextResponse.json({ error: 'notes must be a string or null' }, { status: 400 });
+    }
+    const item = library.updateItem(id, { favorite: body.favorite, tags: body.tags, title: body.title, notes: body.notes });
     if (!item) return notFound();
     if (body.retryCopy === true && library.retryCopy(id)) scheduleCopies(library);
     return NextResponse.json({ item: library.getItem(id) });

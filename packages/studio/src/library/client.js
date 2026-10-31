@@ -43,7 +43,7 @@ export function listLibrary(filters = {}) {
 
 export const getLibraryItem = async (id) => (await json(`/api/library/${encodeURIComponent(id)}`)).item;
 
-/** patch: { favorite?, tags?, title?, retryCopy? } */
+/** patch: { favorite?, tags?, title?, notes?, retryCopy? } */
 export const updateLibraryItem = async (id, patch) => (await json(`/api/library/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) })).item;
 
 /** Deletes the library row and its local copy (never anything on fal). */
