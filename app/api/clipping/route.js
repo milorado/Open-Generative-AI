@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { validateClippingInput } from 'studio/src/clipping/options.js';
 import { getClippingStore, missingKeys, planClippingJob } from '@/lib/clipping/service';
 import { SourceError } from '@/lib/clipping/source';
+import { checkJob } from '@/lib/library';
 
 // Clipping studio: long video -> vertical shorts (lib/clipping/pipeline.js).
 //   GET               -> { available, missing, jobs }        (recent jobs, newest first)
@@ -10,6 +11,8 @@ import { SourceError } from '@/lib/clipping/source';
 //   POST { video_url, options, max_usd? }
 //                     -> 202 { job, plan }  queued; poll GET /api/clipping/{id}
 //        409 { error, plan } when the estimate is above max_usd (the price the user confirmed)
+//        402 { error, plan, ... } when the estimate would cross today's spend cap
+//        (each paid call is also reserved on its own as the job runs)
 // options: { clips 1-10, min_seconds, max_seconds, aspect 9:16|1:1|4:5,
 //            captions, caption_style bold|karaoke|minimal, language, instructions }
 // 400 on bad input, 503 when FAL_KEY / ANTHROPIC_API_KEY is missing.
@@ -60,6 +63,8 @@ export async function POST(request) {
     if (body.max_usd !== undefined && plan.cost.usd > body.max_usd + 1e-6) {
         return NextResponse.json({ error: `The estimate is now $${plan.cost.usd}, above the confirmed $${body.max_usd}`, plan }, { status: 409 });
     }
+    const spend = checkJob({ endpoint: 'clipping', modelName: 'Clipping job', estimate: { usd: plan.cost.usd, basis: 'clipping plan' } });
+    if (!spend.ok) return NextResponse.json({ ...spend.body, plan }, { status: spend.status });
     const job = await getClippingStore().create(input, plan);
     return NextResponse.json({ job, plan }, { status: 202 });
 }

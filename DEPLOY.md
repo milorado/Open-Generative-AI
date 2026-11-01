@@ -130,7 +130,7 @@ chmod 600 /opt/fal-studio/.env
 | --- | --- | --- |
 | `FAL_KEY` | **yes** | fal.ai → Dashboard → Keys. |
 | `STUDIO_PASSWORD` | **yes** | The password generated above. `deploy.sh` refuses to deploy if it is empty or under 12 characters. |
-| `DAILY_SPEND_CAP_USD` | recommended | Default `25`. Most the studio may commit per UTC day across fal + Higgsfield. |
+| `DAILY_SPEND_CAP_USD` | recommended | Default `25`. Most the studio may commit per UTC day across every backend (fal, Higgsfield, BytePlus, Replicate, Tripo) and every Claude call. |
 | `MAX_REQUEST_USD` | recommended | Default `10`. Most one request may cost. |
 | `SPEND_UNKNOWN_PRICE` | recommended | `allow` (default) or `block` for models the studio cannot price. |
 | `NEXT_PUBLIC_STUDIO_NAME` | no | Header/login/tab name (default "TomaClip"), baked in at build time. With `--local-build` it comes from your Mac shell, not this file. |

@@ -71,6 +71,7 @@ export function plannerRequest({ source, characters = [], aspect_ratio, panels_p
 
 const PLANNER_STATUS_TEXT = {
     400: 'The planner rejected the request',
+    402: 'Not planned: the spend cap',
     404: 'The storyboard planner is not installed on this server',
     422: 'The planner could not turn this into a valid storyboard',
     429: 'The planner is busy',
@@ -79,9 +80,51 @@ const PLANNER_STATUS_TEXT = {
     504: 'The storyboard planner timed out',
 };
 
+// POST /api/storyboard { ..., estimate: true } → what planning would cost and
+// whether today's spend cap allows it, before anything is sent to Claude:
+// { usd, max_usd, allowed, error? }. Never throws (AbortError aside): null when
+// there is nothing to price yet or the server can't say.
+export async function estimatePlan(input, { fetchImpl = globalThis.fetch, signal } = {}) {
+    let body;
+    try {
+        body = plannerRequest(input);
+    } catch {
+        return null;
+    }
+    try {
+        const res = await fetchImpl(PLANNER_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...body, estimate: true }),
+            signal,
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !Number.isFinite(data?.estimate?.usd)) return null;
+        return {
+            usd: data.estimate.usd,
+            max_usd: Number.isFinite(data.estimate.max_usd) ? data.estimate.max_usd : data.estimate.usd,
+            allowed: data.spend?.allowed !== false,
+            ...(data.spend?.error ? { error: data.spend.error } : {}),
+        };
+    } catch (err) {
+        if (err?.name === 'AbortError') throw err;
+        return null;
+    }
+}
+
+// "≈ $0.08" or "≈ $0.08–$0.17" (the second figure: with a repair round).
+export function formatPlanEstimate(estimate) {
+    if (!estimate) return '';
+    const usd = (v) => (v > 0 && v < 0.01 ? '<$0.01' : `$${v.toFixed(2)}`);
+    const low = usd(estimate.usd);
+    const high = usd(estimate.max_usd ?? estimate.usd);
+    return low === high ? `≈ ${low}` : `≈ ${low}–${high}`;
+}
+
 // POST /api/storyboard → normalized Storyboard. Throws PlannerError (with
 // .status) on any failure; an AbortError from `signal` is rethrown as-is.
-export async function planStoryboard(input, { fetchImpl = globalThis.fetch, signal } = {}) {
+// onCost({ usd }) gets what the Claude calls actually cost, when the server says.
+export async function planStoryboard(input, { fetchImpl = globalThis.fetch, signal, onCost } = {}) {
     const body = plannerRequest(input);
     let res;
     try {
@@ -96,6 +139,7 @@ export async function planStoryboard(input, { fetchImpl = globalThis.fetch, sign
         throw new PlannerError('Could not reach the storyboard planner.', 0);
     }
     const data = await res.json().catch(() => null);
+    if (Number.isFinite(data?.cost?.usd)) onCost?.(data.cost);
     if (!res.ok) {
         const base = PLANNER_STATUS_TEXT[res.status] || `Planner request failed (${res.status})`;
         // 422 also lists what failed validation (after the server's repair round).

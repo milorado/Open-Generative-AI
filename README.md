@@ -151,6 +151,13 @@ Before anything is sent to a backend the gateway prices it
 (`packages/studio/src/pricing.js`, prices from fal's model pages; Higgsfield
 jobs use its `/estimate` endpoint) and refuses with **402** when it would exceed
 `MAX_REQUEST_USD` or the UTC-day `DAILY_SPEND_CAP_USD`. Failed jobs count $0.
+Paid calls outside the gateway go in the same ledger and count against the same
+caps (`lib/spend/metered.js`): every Claude call (Storyboard, Clipping, Director,
+QC, the clip describer) is priced from its request, refused with 402 when it
+would cross a cap, and settled at what the reply's usage cost; Clipping's fal
+transcription is priced from the audio length. A Claude reply that broke off
+mid-stream keeps its estimate (it may be billed). The Storyboard studio shows
+the planning price on its Plan button before anything is sent.
 See `.env.example` for the knobs.
 
 ### BytePlus backend for Seedance 2.5 (optional)

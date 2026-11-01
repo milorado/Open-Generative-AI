@@ -68,7 +68,7 @@ export async function POST(request) {
     } catch (error) {
         if (error instanceof SourceError) return NextResponse.json({ error: error.message }, { status: error.status || 400 });
         if (error instanceof FalCallError) return NextResponse.json({ error: error.message }, { status: error.status || 502 });
-        if (error instanceof AnthropicError) return NextResponse.json({ error: error.message }, { status: error.status || 502 });
+        if (error instanceof AnthropicError) return NextResponse.json({ ...error.body, error: error.message }, { status: error.status || 502 });
         if (/ffmpeg is not installed|ffprobe is not installed|ENOENT/.test(error?.message || '')) {
             return NextResponse.json({ error: 'ffmpeg is not installed on the server' }, { status: 503 });
         }

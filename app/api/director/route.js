@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { AnthropicError, sendMessages } from '@/lib/anthropic';
+import { AnthropicError } from '@/lib/anthropic';
+import { meteredMessages } from '@/lib/spend/metered';
 import {
     DirectorError,
     buildDirectorRequest,
@@ -11,12 +12,15 @@ import {
 // guidance distilled from our production skills (lib/director/guidance.js).
 //   GET                              -> { available }  (is a key configured?)
 //   POST { prompt, model, preset_id? } -> { prompt }   (the rewritten prompt only)
-// The Anthropic key stays on the server (ANTHROPIC_API_KEY).
+// The Anthropic key stays on the server (ANTHROPIC_API_KEY). Each call is priced
+// and cap-checked in the spend ledger (402 when it would cross the daily cap).
 
 export const runtime = 'nodejs';
 export const maxDuration = 120;
 
 const TIMEOUT_MS = 110_000;
+// Medium effort: some thinking plus the rewritten prompt.
+const OUTPUT_TOKENS = 3_000;
 
 export async function GET() {
     return NextResponse.json({ available: Boolean(process.env.ANTHROPIC_API_KEY) });
@@ -40,11 +44,11 @@ export async function POST(request) {
 
     const { headers, body: payload } = buildDirectorRequest(input);
     try {
-        const data = await sendMessages({ apiKey, headers, body: payload, timeoutMs: TIMEOUT_MS, label: 'director' });
+        const data = await meteredMessages({ feature: 'director', outputTokens: OUTPUT_TOKENS, apiKey, headers, body: payload, timeoutMs: TIMEOUT_MS, label: 'director' });
         return NextResponse.json({ prompt: parseDirectorResponse(data) });
     } catch (error) {
         if (error instanceof AnthropicError || error instanceof DirectorError) {
-            return NextResponse.json({ error: error.message }, { status: error.status });
+            return NextResponse.json({ ...error.body, error: error.message }, { status: error.status });
         }
         throw error;
     }

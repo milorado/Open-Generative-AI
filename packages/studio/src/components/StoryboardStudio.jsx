@@ -15,6 +15,8 @@ import { i2vModels, getI2IModelById, getI2VModelById, getDurationsForI2VModel, g
 import { SHOTS, ANGLES, MOVES, LENSES, ASPECTS, validateStoryboard, animatePrompt } from "../storyboard/schema.js";
 import {
   checkPlanner,
+  estimatePlan,
+  formatPlanEstimate,
   planStoryboard,
   normalizeStoryboard,
   newPanel,
@@ -663,6 +665,7 @@ export default function StoryboardStudio({ apiKey, droppedFiles, onFilesHandled,
   const [animPrompts, setAnimPrompts] = useState({});
   const [planner, setPlanner] = useState({ available: null, reason: "" });
   const [planning, setPlanning] = useState(false);
+  const [planEstimate, setPlanEstimate] = useState(null); // { usd, max_usd, allowed, error? } | null
   const [notice, setNotice] = useState(null); // { ok } | { error }
   const [editingId, setEditingId] = useState(null);
   const [animateId, setAnimateId] = useState(null);
@@ -765,6 +768,26 @@ export default function StoryboardStudio({ apiKey, droppedFiles, onFilesHandled,
   const panelProblemCount = Object.values(problems.panels).reduce((n, list) => n + list.length, 0);
   const hasMedia = Object.values(media).some((e) => e && Object.values(e).some((j) => j?.url));
 
+  // What planning would cost (and whether today's spend cap allows it), asked
+  // of the server a moment after the source or settings stop changing.
+  const planSource = sourceTab === "branch" ? (branchSummary ? JSON.stringify(branchParsed.value) : "") : sourceTab === "plot" ? plot : "";
+  useEffect(() => {
+    if (!planSource.trim() || planner.available !== true) {
+      setPlanEstimate(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      estimatePlan({ source: planSource, characters, aspect_ratio: settings.aspect_ratio, panels_per_node: settings.panels_per_node, max_panels: settings.max_panels }, { signal: controller.signal })
+        .then(setPlanEstimate)
+        .catch(() => {});
+    }, 600);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [planSource, characters, settings.aspect_ratio, settings.panels_per_node, settings.max_panels, planner.available]);
+
   // A newly loaded branch map pre-fills the cast with its character names (once
   // per map, so removing someone afterwards sticks).
   useEffect(() => {
@@ -866,6 +889,7 @@ export default function StoryboardStudio({ apiKey, droppedFiles, onFilesHandled,
     if (storyboard?.panels.length && !confirm(`Planning replaces the current ${storyboard.panels.length} panels${hasMedia ? " and their drawings" : ""}. Continue?`)) return;
     setPlanning(true);
     setNotice(null);
+    let cost = null;
     try {
       const sb = await planStoryboard({
         source,
@@ -873,14 +897,14 @@ export default function StoryboardStudio({ apiKey, droppedFiles, onFilesHandled,
         aspect_ratio: settings.aspect_ratio,
         panels_per_node: settings.panels_per_node,
         max_panels: settings.max_panels,
-      });
+      }, { onCost: (c) => { cost = c; } });
       setStoryboard(sb);
       setMedia({});
       setAnimPrompts({});
       setCardView({});
       setCast((prev) => mergeCast(prev, sb.characters, newUid));
       setSettings((s) => ({ ...s, aspect_ratio: sb.aspect_ratio }));
-      setNotice({ ok: `Planned "${sb.title}": ${sb.panels.length} panels.` });
+      setNotice({ ok: `Planned "${sb.title}": ${sb.panels.length} panels.${cost ? ` Claude cost $${cost.usd.toFixed(cost.usd < 0.01 ? 4 : 2)}.` : ""}` });
     } catch (err) {
       setNotice({ error: err.message });
       if (err.status === 404 || err.status === 503) setPlanner({ available: false, reason: err.message });
@@ -1009,6 +1033,7 @@ export default function StoryboardStudio({ apiKey, droppedFiles, onFilesHandled,
   const animatingPanel = panels.find((p) => p.id === animateId);
   const missingCost = estimateCost({ sketches: missing.length });
   const plannerBlocked = planner.available === false;
+  const overCap = planEstimate?.allowed === false;
   const sourceReady = sourceTab === "plot" ? Boolean(plot.trim()) : Boolean(branchSummary);
   const planTooltip = plannerBlocked ? planner.reason : planner.available === null ? "Checking the planner…" : !sourceReady ? (sourceTab === "plot" ? "Write a plot first" : "Load a branch map first") : "Claude plans the panels from your source";
   const renderInfo = getI2IModelById(settings.renderModel);
@@ -1127,14 +1152,16 @@ export default function StoryboardStudio({ apiKey, droppedFiles, onFilesHandled,
                 <div className="mt-3 flex flex-col gap-2">
                   <div className="flex flex-wrap gap-2">
                     <span title={planTooltip} className="inline-flex">
-                      <button type="button" className={BTN_PRIMARY} onClick={plan} disabled={plannerBlocked || planner.available === null || planning || drawing || !sourceReady}>
-                        {planning ? "Planning…" : "Plan panels"}
+                      <button type="button" className={BTN_PRIMARY} onClick={plan} disabled={plannerBlocked || planner.available === null || planning || drawing || !sourceReady || overCap}>
+                        {planning ? "Planning…" : planEstimate ? `Plan panels · ${formatPlanEstimate(planEstimate)}` : "Plan panels"}
                       </button>
                     </span>
                     <button type="button" className={BTN_GHOST} onClick={addPanel} disabled={planning}>Add panel manually</button>
                   </div>
                   {planning && <p className="text-[11px] text-[#22d3ee]/80">Claude is planning the panels — a full board can take a few minutes.</p>}
                   {plannerBlocked && <p className="text-[11px] text-white/40">Planner unavailable: {planner.reason} You can still build the board by hand with “Add panel”.</p>}
+                  {overCap && <p className="text-[11px] text-red-300/90">Not planned: {planEstimate.error}</p>}
+                  {planEstimate && !overCap && !planning && <p className="text-[11px] text-white/35">Claude estimate; the second figure covers a repair round. Counted in today’s spend.</p>}
                 </div>
               )}
             </Section>
