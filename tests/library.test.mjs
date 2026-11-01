@@ -309,7 +309,7 @@ test('a version-1 library gains the usage columns when it reopens', () => {
     const reopened = new Library(dir);
     const columns = reopened.db.prepare('PRAGMA table_info(jobs)').all().map((c) => c.name);
     assert.ok(columns.includes('actual_usd') && columns.includes('usage_tokens'));
-    assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version, 3);
+    assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version, 4);
     reopened.close();
 });
 
@@ -321,7 +321,19 @@ test('a version-2 library gains output notes when it reopens', () => {
     const reopened = new Library(dir);
     const columns = reopened.db.prepare('PRAGMA table_info(outputs)').all().map((c) => c.name);
     assert.ok(columns.includes('notes'));
-    assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version, 3);
+    assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version, 4);
+    reopened.close();
+});
+
+test('a version-3 library gains jobs.moved_to when it reopens', () => {
+    const dir = path.join(tmpRoot, `d${++dirCount}`);
+    const lib = new Library(dir);
+    lib.db.exec('ALTER TABLE jobs DROP COLUMN moved_to; PRAGMA user_version = 3');
+    lib.close();
+    const reopened = new Library(dir);
+    const columns = reopened.db.prepare('PRAGMA table_info(jobs)').all().map((c) => c.name);
+    assert.ok(columns.includes('moved_to'));
+    assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version, 4);
     reopened.close();
 });
 

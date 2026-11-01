@@ -45,6 +45,7 @@ import {
     isReplicateRequestId,
     encodeRequestId as encodeReplicateRequestId,
     decodeRequestId as decodeReplicateRequestId,
+    isUnbilledFailure as isUnbilledReplicateFailure,
 } from '@/lib/replicate/models';
 import { estimateReplicateRequest, estimateTripoRequest } from '@/lib/spend/estimate';
 import { createTripoClient, isTripoConfigured, TripoError, isContentPolicy } from '@/lib/tripo/client';
@@ -62,6 +63,7 @@ import { resolveMediaPath, contentTypeFor } from '@/lib/library/paths';
 import { TRIPO_TOOLS, TRIPO_ONLY_TOOLS, isTripoEndpoint } from '@/lib/tripo/models';
 import { resolveModelSource } from '@/lib/tripo/source';
 import { submitWithFallback } from '@/lib/backendFallback';
+import { createJobMover } from '@/lib/jobMoves';
 import { recordedRehost, recordedResult } from '@/lib/replicate/rehost';
 import { createIdempotencyCache, idempotencyKey } from '@/lib/idempotency';
 
@@ -102,6 +104,8 @@ import { createIdempotencyCache, idempotencyKey } from '@/lib/idempotency';
 // Optional:
 //   accepts(endpoint, payload)   false = can't run this exact request; skip to the next backend
 //   busy() / pins(payload) / fallbackOnError(error)   see lib/backendFallback.js
+//   unbilledFailure(error)       true = a job it accepted then failed was never billed
+//                                (the model refused to run), so it may move to the next backend
 //   cancel(id)                   -> { cancelled, reason? }; only jobs still queued can be cancelled
 //
 // To add Higgsfield: build a backend object from lib/higgsfield (endpoints
@@ -454,6 +458,7 @@ const replicateBackend = {
     unavailable: () => NextResponse.json({ error: 'REPLICATE_API_TOKEN is not configured on the server' }, { status: 503 }),
     estimate: (endpoint, payload, opts) => estimateReplicateRequest(endpoint, payload, opts),
     fallbackOnError: true,
+    unbilledFailure: (error) => isUnbilledReplicateFailure(error),
     async submit(endpoint, payload) {
         const { model, input } = toReplicateRequest(endpoint, payload);
         const prediction = await createReplicateClient().createPrediction(model, input);
@@ -589,7 +594,14 @@ const backendForRequestId = (id) => BACKENDS.find((b) => b.ownsRequestId(id));
 const isPollPath = (path) => path[0] === 'predictions' && path[2] === 'result' && path.length === 3;
 const isCancelPath = (path) => path[0] === 'predictions' && path[2] === 'cancel' && path.length === 3;
 
-async function pollResult(id) {
+async function pollResult(id, depth = 0) {
+    // A job that moved to another backend: answer with the new job, saying so.
+    const moved = depth < 3 ? mover.movedTo(id) : null;
+    if (moved) {
+        const response = await pollResult(moved.request_id, depth + 1);
+        if (!response.ok) return response;
+        return NextResponse.json({ ...(await response.json()), moved });
+    }
     const backend = backendForRequestId(id);
     if (!backend) return NextResponse.json({ error: 'Unknown request id' }, { status: 404 });
     if (!backend.configured()) return backend.unavailable();
@@ -603,8 +615,17 @@ async function pollResult(id) {
     const endpoint = backend.endpointOf(id);
     const info = endpoint ? backend.model(endpoint) : null;
     jobPolled({ backend: backend.name, endpoint, modelName: info?.name, kind: info?.kind }, id, result);
+    if (result.status === 'failed') {
+        const move = await mover.afterFailure(backend, id, result);
+        if (move?.request_id) return NextResponse.json({ status: 'processing', moved: move });
+        if (move?.error) return NextResponse.json({ ...result, error: `${result.error} (could not move it to ${move.backend}: ${move.error})` });
+    }
     return NextResponse.json(result);
 }
+
+// Jobs a backend accepted, then refused to run without billing, move to the
+// next backend (lib/jobMoves.js).
+const mover = createJobMover({ submit: (...args) => submitTo(...args), library: getLibrary });
 
 // Cancel a job that hasn't started. A cancelled job is recorded as failed, so
 // it counts $0 toward the spend caps; one that already started keeps running.
@@ -692,7 +713,13 @@ async function submit(endpoint, request) {
     if (!candidates.length) return NextResponse.json({ error: 'No backend can run this request as given (for auto-rig without Tripo, the model needs a public link).' }, { status: 400 });
     // Models billed by input length are priced on the measured length, not the max.
     const media = await measureMedia(endpoint, payload);
-    const response = await submitWithFallback(candidates, (backend) => submitTo(backend, endpoint, payload, media), {
+    const response = await submitWithFallback(candidates, async (backend) => {
+        const outcome = await submitTo(backend, endpoint, payload, media);
+        if (outcome.accepted && backend.unbilledFailure && candidates.indexOf(backend) < candidates.length - 1) {
+            mover.remember(outcome.accepted.request_id, { endpoint, payload, media, candidates });
+        }
+        return outcome;
+    }, {
         payload,
         busyResponse: (backend) => NextResponse.json({ error: `${backend.name} is already running its maximum number of jobs; this request uses inputs only ${backend.name} can read, so it can't move to another backend. Try again in a minute.` }, { status: 429 }),
         onFallback: (backend, next, error) => console.warn(`[gateway] ${backend.name} refused ${endpoint} (${error?.message}); falling back to ${next.name}`),
@@ -700,7 +727,7 @@ async function submit(endpoint, request) {
     return response || NextResponse.json({ error: 'No backend accepted the request' }, { status: 503 });
 }
 
-// One submit attempt on one backend -> { ok, response, error? }. Only a backend
+// One submit attempt on one backend -> { ok, response, error?, accepted? }. Only a backend
 // that threw on submit returns ok: false (fallback-eligible); spend-cap refusals
 // and missing configuration are final answers.
 async function submitTo(backend, endpoint, payload, media = {}) {
@@ -725,11 +752,14 @@ async function submitTo(backend, endpoint, payload, media = {}) {
     try {
         const { request_id } = await backend.submit(endpoint, payload);
         jobAccepted(job.jobId, request_id);
-        return final(NextResponse.json({
-            request_id,
-            backend: backend.name,
-            cost_estimate: { usd: estimate?.usd ?? null, basis: estimate?.basis || 'unknown', counted: job.priced },
-        }));
+        return {
+            ...final(NextResponse.json({
+                request_id,
+                backend: backend.name,
+                cost_estimate: { usd: estimate?.usd ?? null, basis: estimate?.basis || 'unknown', counted: job.priced },
+            })),
+            accepted: { request_id, backend: backend.name },
+        };
     } catch (error) {
         jobRejected(job.jobId, error?.message || 'submit failed');
         return { ok: false, response: backend.errorResponse(error), error };
