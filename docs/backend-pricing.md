@@ -16,7 +16,7 @@ price as fal or a narrow case.
 
 | Model (our endpoint) | fal | Cheapest verified | Saving | Notes |
 |---|---|---|---|---|
-| **LTX-2.5 fast** t2v / i2v | $0.09 / 0.13 / 0.19 / 0.30 per s (720p / 1080p / 1440p / 4K) | Replicate ✓ $0.03 / 0.06 / 0.12 / 0.24 | **67% / 54% / 37% / 20%** | The price equals LTX-2.3's, so a $1 test run should confirm the billing first. Lightricks direct costs the same as fal. |
+| **LTX-2.5 fast** t2v / i2v | $0.09 / 0.13 / 0.19 / 0.30 per s (720p / 1080p / 1440p / 4K) | Replicate $0.03 / 0.06 / 0.12 / 0.24 (**off**: every prediction fails since 2026-10-26, "V1 video generation was retired") | 67% / 54% / 37% / 20% | Runs on fal. Re-enable in `lib/replicate/models.js` only after a cheap Replicate run succeeds. Lightricks direct costs the same as fal. |
 | **FLUX.3 image** t2i / edit | $0.048 per MP: 1K $0.048, 2K ~$0.19, 4K ~$0.77 (billed per megapixel) | Replicate `flux-3-image` ✓ $0.024 / 0.05 / 0.30 per image | **50% / 74% / 60%** | "Early access preview" pricing may rise. BFL direct only wins at 2K+ ($0.10). |
 | **Kling v3 motion control** std / pro | $0.126 / 0.168 per s | Replicate ✓ $0.07 / 0.12 | **44% / 29%** | Std is 720p and pro is 1080p. Max 10 s with an image orientation, 30 s with a video orientation. |
 | **HeyGen Translate** precision | $0.10 per s | Replicate ✓ $0.0667 (speed mode $0.0333) | **33%** (67% in speed mode) | HeyGen direct may be cheaper still (see below). |

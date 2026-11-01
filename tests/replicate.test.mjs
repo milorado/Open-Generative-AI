@@ -22,18 +22,12 @@ test('every Replicate endpoint is a catalog model with a fal price to fall back 
     for (const endpoint of REPLICATE_ENDPOINTS) assert.ok(PRICES[endpoint], endpoint);
 });
 
-test('LTX-2.5 fast maps frames, tiers and durations, and leaves what Replicate lacks to fal', () => {
-    assert.deepEqual(toReplicateRequest('ltx-2.5-fast-i2v', {
-        prompt: 'a lighthouse', image_url: 'https://v3.fal.media/a.png', end_image_url: 'https://v3.fal.media/b.png',
-        aspect_ratio: '9:16', duration: 8, resolution: '1440p',
-    }), {
-        model: 'lightricks/ltx-2.5-fast',
-        input: { prompt: 'a lighthouse', image: 'https://v3.fal.media/a.png', last_frame_image: 'https://v3.fal.media/b.png', resolution: '2k', duration: 8, aspect_ratio: '9:16', generate_audio: true },
-    });
-    assert.equal(toReplicateRequest('ltx-2.5-fast', { prompt: 'x', resolution: '2160p', duration: 6 }).input.resolution, '4k');
-    assert.equal(toReplicateRequest('ltx-2.5-fast-i2v', { prompt: 'x', image_url: 'https://a/i.png', aspect_ratio: 'auto' }), null, "no 'auto' ratio on Replicate");
-    assert.equal(toReplicateRequest('ltx-2.5-fast', { prompt: 'x', resolution: '1440p', duration: 16 }), null, 'over 10 s only at 720p/1080p');
-    assert.equal(toReplicateRequest('ltx-2.5-fast-i2v', { prompt: 'x' }), null, 'image-to-video needs an image');
+test('LTX-2.5 fast runs on fal: Replicate retired its V1 API on 2026-10-26', () => {
+    assert.ok(!REPLICATE_ENDPOINTS.has('ltx-2.5-fast'));
+    assert.ok(!REPLICATE_ENDPOINTS.has('ltx-2.5-fast-i2v'));
+    assert.equal(toReplicateRequest('ltx-2.5-fast', { prompt: 'x', resolution: '720p', duration: 6 }), null);
+    assert.equal(estimateReplicate('ltx-2.5-fast', { resolution: '720p', duration: 6 }).usd, null, 'no Replicate price in the range');
+    assert.equal(decodeRequestId(encodeRequestId('ltx-2.5-fast', 'p1')), null, 'old LTX ids are not Replicate jobs any more');
 });
 
 test('FLUX.3 and Nano Banana 2.1 map references, ratios and resolution', () => {
@@ -92,8 +86,6 @@ test('Replicate outputs are copied from replicate.delivery and its subdomains on
 
 test('Replicate prices undercut fal for the same request', () => {
     const cases = [
-        ['ltx-2.5-fast', { resolution: '1080p', duration: 10 }, 0.6],
-        ['ltx-2.5-fast-i2v', { resolution: '720p', duration: 6 }, 0.18],
         ['flux-3', { resolution: '2k' }, 0.05],
         ['flux-3-edit', { resolution: '1k', images_list: ['a', 'b', 'c'] }, 0.024],
         ['nano-banana-2.1', { resolution: '1k' }, 0.0336],

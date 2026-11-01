@@ -526,13 +526,10 @@ const replicatePrice = (endpoint, model, override) => ({
   source: `https://replicate.com/${model}`,
   checked: REPLICATE_CHECKED,
 });
-const LTX_REPLICATE = { usd: 0.24, byResolution: { '720p': 0.03, '1080p': 0.06, '1440p': 0.12, '2160p': 0.24 } };
 const FLUX3_REPLICATE = { unit: 'image', usd: 0.3035, byResolution: { '1k': 0.024, '2k': 0.05, '4k': 0.3035 }, mpByResolution: undefined };
 const NANO_REPLICATE = { usd: 0.1134, byResolution: { '1k': 0.0336, '2k': 0.0504, '4k': 0.1134 }, perInputImageOver: undefined };
 
 export const REPLICATE_PRICES = {
-  'ltx-2.5-fast': replicatePrice('ltx-2.5-fast', 'lightricks/ltx-2.5-fast', LTX_REPLICATE),
-  'ltx-2.5-fast-i2v': replicatePrice('ltx-2.5-fast-i2v', 'lightricks/ltx-2.5-fast', LTX_REPLICATE),
   'flux-3': replicatePrice('flux-3', 'black-forest-labs/flux-3-image', FLUX3_REPLICATE),
   'flux-3-edit': replicatePrice('flux-3-edit', 'black-forest-labs/flux-3-image', FLUX3_REPLICATE),
   'nano-banana-2.1': replicatePrice('nano-banana-2.1', 'google/nano-banana-2.1', NANO_REPLICATE),

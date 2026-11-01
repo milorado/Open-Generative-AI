@@ -179,10 +179,12 @@ on BytePlus, and face blocks aren't retried on fal. Full rules and workflow:
 ### Replicate backend (optional)
 
 With `REPLICATE_API_TOKEN` set, models whose official Replicate listing is
-cheaper than fal run there: LTX-2.5 fast (54–67% less at 720p/1080p), FLUX.3
-image (50–74%), Kling 3 motion control (29–44%), HeyGen translate (33%) and Nano
-Banana 2.1 (16%). Requests Replicate can't run exactly as asked (an option it
-lacks, such as LTX's `auto` ratio) and any submit it refuses go to fal. Replicate
+cheaper than fal run there: FLUX.3 image (50–74%), Kling 3 motion control
+(29–44%), HeyGen translate (33%) and Nano Banana 2.1 (16%). LTX-2.5 fast runs on
+fal since Replicate's LTX listing stopped working on 2026-10-26. Requests Replicate
+can't run exactly as asked (an option it lacks) and any submit it refuses go to
+fal; so does a job Replicate accepted and then failed because the model refused to
+run (retired or removed), which was never billed. Any other failure is shown, not re-run. Replicate
 deletes outputs an hour after a prediction, so the server watches each one and
 the library copies it. Prices and the comparison: [docs/backend-pricing.md](docs/backend-pricing.md).
 Code: `lib/replicate/`.

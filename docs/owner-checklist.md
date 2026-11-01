@@ -12,7 +12,7 @@ Later, for the server, the same keys go in `/opt/fal-studio/.env`, per
 | 1 | `FAL_KEY` | [fal.ai](https://fal.ai) → sign in → **Dashboard → Keys** → *Add key*. Add credit under **Billing** ($20 is plenty to start). | Everything: about 50 models, uploads, and the fallback for the other backends. **Required.** |
 | 2 | `ANTHROPIC_API_KEY` | [console.anthropic.com](https://console.anthropic.com) → **Settings → API keys** → *Create key*. Add credit under **Billing**. | Prompt director, storyboard planner, Clipping framing, QC review. |
 | 3 | `BYTEPLUS_API_KEY` | [console.byteplus.com](https://console.byteplus.com) → search **ModelArk** → region **ap-southeast-1 (Johor)** at bottom left → **API Key Management → Create API Key**, named `fal-studio`. Do the console steps in section 2 first. | Seedance 2.5 at about half fal's price, plus the trusted-face workflow. |
-| 4 | `REPLICATE_API_TOKEN` | [replicate.com](https://replicate.com) → sign in (GitHub works) → **Account → Billing**: add a card → [replicate.com/account/api-tokens](https://replicate.com/account/api-tokens) → *Create token*, named `fal-studio`. | LTX, FLUX.3, motion control, HeyGen translate and Nano Banana 2.1 at 16–74% less than fal. |
+| 4 | `REPLICATE_API_TOKEN` | [replicate.com](https://replicate.com) → sign in (GitHub works) → **Account → Billing**: add a card → [replicate.com/account/api-tokens](https://replicate.com/account/api-tokens) → *Create token*, named `fal-studio`. | FLUX.3, motion control, HeyGen translate and Nano Banana 2.1 at 16–74% less than fal. |
 | 5 | `STUDIO_PASSWORD` | Make one: `openssl rand -base64 32 \| tr -d '/+=' \| cut -c1-32` | The login. Only needed on the server, but you can set it locally too. |
 | — | Optional: `HIGGSFIELD_API_KEY` and `HIGGSFIELD_SECRET` | Higgsfield cloud dashboard → API keys | SOUL, Soul ID and Cinema Studio models. |
 
@@ -58,8 +58,9 @@ we run:
 2. **Seedream 5 Flash on BytePlus** ($0.018), then **Seedance 2.5 at 480p,
    5 s** from that image's original link (about $0.52). Proves the BytePlus key
    and the trusted-face path.
-3. **LTX-2.5 fast on Replicate, 720p, 6 s** ($0.18), and **FLUX.3 2K on
-   Replicate** ($0.05). Confirms Replicate actually bills those prices.
+3. **FLUX.3 2K on Replicate** ($0.05). Confirms Replicate actually bills that
+   price. (LTX-2.5 fast runs on fal now: Replicate's LTX listing has failed every
+   prediction since 2026-10-26.)
 4. **The "Billed" amount in the Library** against our estimate, for the
    BytePlus job.
 
