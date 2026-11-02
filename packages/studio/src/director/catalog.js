@@ -10,6 +10,13 @@
 // fought our prompt rules reworded (no "zoom" for camera moves, no aspect ratio
 // in a lens, no film or camera brand names); speed ramps carry prompt words
 // because there is no retime pass here; the era grade knobs are kept as data.
+//
+// The rig axes (lens, focal length, aperture, angle, palette) and the film and
+// digital camera bodies are adapted from Chucksi, formerly Massless, by Chuck
+// Crawley (MIT, https://github.com/ChuckGPTX/massless, public/data/rig.json at
+// 1ce581b). See THIRD-PARTY-NOTICES.md. Changes: no VHS body (it invites an
+// on-screen timestamp), Chucksi's "natural" palette is our silent auto, and its
+// angles move out of Framing into their own axis so a close-up can also be low.
 
 /**
  * Director axes. A genre option also `sets` other axes when it is picked; the
@@ -26,25 +33,69 @@ export const DIRECTOR_AXES = [
     { id: "epic", label: "Epic", text: "sweeping epic, mythic scale, vast landscapes and tiny figures against them", sets: { camera: "anamorphic", light: "golden", look: "epic" } },
     { id: "scifi", label: "Sci-fi", text: "science fiction, cold engineered spaces, the future made physical", sets: { light: "neon", look: "scifi", grade: "steel" } },
   ] },
+  // A camera preset that bundles a lens, focal length or aperture also lists
+  // its `parts`: once the user picks one of those axes, that part of the
+  // preset drops out so the prompt never names two lenses (cameraText).
   { id: "camera", label: "Camera", options: [
     { id: "auto", label: "Auto", text: "" },
-    { id: "large-format", label: "Large format · 50mm f/2", text: "shot on a large-format digital cinema camera, 50mm lens at f/2, shallow depth of field" },
-    { id: "anamorphic", label: "Anamorphic · 40mm", text: "anamorphic 40mm lens, oval bokeh, horizontal lens flares" },
-    { id: "wide-prime", label: "Wide prime · 24mm", text: "24mm wide prime lens, deep focus, environmental framing" },
-    { id: "tele", label: "Telephoto · 135mm", text: "135mm telephoto lens, compressed background, creamy falloff" },
+    { id: "large-format", label: "Large format · 50mm f/2", text: "shot on a large-format digital cinema camera, 50mm lens at f/2, shallow depth of field",
+      parts: [["body", "shot on a large-format digital cinema camera"], ["focal", "50mm lens"], ["aperture", "aperture f/2, shallow depth of field"]] },
+    { id: "anamorphic", label: "Anamorphic · 40mm", text: "anamorphic 40mm lens, oval bokeh, horizontal lens flares",
+      parts: [["lens", "anamorphic lens, oval bokeh, horizontal lens flares"], ["focal", "40mm lens"]] },
+    { id: "wide-prime", label: "Wide prime · 24mm", text: "24mm wide prime lens, deep focus, environmental framing",
+      parts: [["focal", "24mm wide prime lens"], ["aperture", "deep focus"], ["body", "environmental framing"]] },
+    { id: "tele", label: "Telephoto · 135mm", text: "135mm telephoto lens, compressed background, creamy falloff",
+      parts: [["focal", "135mm telephoto lens, compressed background"], ["aperture", "creamy falloff"]] },
     { id: "16mm", label: "16mm film camera", text: "shot on a 16mm film camera, handheld intimacy, visible grain" },
-    { id: "vintage", label: "Vintage glass", text: "vintage uncoated lens, soft halation, gentle vignette" },
+    { id: "vintage", label: "Vintage glass", text: "vintage uncoated lens, soft halation, gentle vignette",
+      parts: [["lens", "vintage uncoated lens, soft halation, gentle vignette"]] },
+    { id: "65mm", label: "65mm film", text: "shot on 65mm large-format film, immense detail, epic scale, fine organic grain" },
+    { id: "35mm", label: "35mm film", text: "shot on 35mm motion picture film, organic grain, gentle highlight rolloff" },
+    { id: "s35", label: "Super 35 digital", text: "shot on a Super 35 digital cinema camera, natural skin tones" },
+    { id: "super8", label: "Super 8", text: "shot on Super 8 film, heavy grain, faded warm colors, home movie" },
+  ] },
+  { id: "lens", label: "Lens", options: [
+    { id: "auto", label: "Auto", text: "" },
+    { id: "spherical", label: "Clean spherical", note: "Sharp and neutral", text: "modern spherical prime lens, crisp, neutral rendering" },
+    { id: "vintage", label: "Vintage prime", note: "Glow, low contrast", text: "vintage prime lens, soft glow, blooming highlights, lower contrast" },
+    { id: "anamorphic", label: "Anamorphic", note: "Oval bokeh, streak flares", text: "anamorphic lens, oval bokeh, horizontal lens flares, widescreen character" },
+    { id: "macro", label: "Macro", note: "Tiny worlds up close", text: "macro lens, extreme close detail, razor-thin focus plane" },
+    { id: "tiltshift", label: "Tilt-shift", note: "Miniature effect", text: "tilt-shift lens, miniature effect, selective focus band" },
+  ] },
+  { id: "focal", label: "Focal length", options: [
+    { id: "auto", label: "Auto", text: "" },
+    { id: "8", label: "8mm", note: "Fisheye", text: "8mm fisheye lens, extreme ultra-wide, curved horizon" },
+    { id: "14", label: "14mm", note: "Ultra-wide", text: "14mm ultra-wide lens, dramatic perspective" },
+    { id: "24", label: "24mm", note: "Wide", text: "24mm wide-angle lens, environmental framing" },
+    { id: "35", label: "35mm", note: "Natural", text: "35mm lens, natural perspective" },
+    { id: "50", label: "50mm", note: "Normal", text: "50mm lens, normal human perspective" },
+    { id: "85", label: "85mm", note: "Portrait", text: "85mm portrait lens, flattering compression" },
+    { id: "135", label: "135mm", note: "Telephoto", text: "135mm telephoto lens, strong background compression" },
+  ] },
+  { id: "aperture", label: "Aperture", options: [
+    { id: "auto", label: "Auto", text: "" },
+    { id: "1.4", label: "f/1.4", note: "Very shallow focus", text: "aperture f/1.4, very shallow depth of field, creamy bokeh" },
+    { id: "2.8", label: "f/2.8", note: "Shallow focus", text: "aperture f/2.8, shallow depth of field" },
+    { id: "5.6", label: "f/5.6", note: "Moderate depth", text: "aperture f/5.6, moderate depth of field" },
+    { id: "11", label: "f/11", note: "Everything sharp", text: "aperture f/11, deep focus, everything sharp" },
   ] },
   { id: "framing", label: "Framing", options: [
     { id: "auto", label: "Auto", text: "" },
     { id: "wide", label: "Wide", text: "wide establishing shot" },
+    { id: "full", label: "Full body", text: "wide shot, full body with surroundings" },
     { id: "medium", label: "Medium", text: "medium shot, waist up" },
+    { id: "mcu", label: "Medium close-up", text: "medium close-up, chest up" },
     { id: "close", label: "Close-up", text: "close-up on the face" },
     { id: "ecu", label: "Extreme close-up", text: "extreme close-up detail" },
-    { id: "ots", label: "Over the shoulder", text: "over-the-shoulder shot" },
+  ] },
+  { id: "angle", label: "Angle", options: [
+    { id: "auto", label: "Auto", text: "" },
+    { id: "eye", label: "Eye level", text: "eye-level camera" },
     { id: "low", label: "Low angle", text: "low-angle shot looking up, heroic" },
     { id: "high", label: "High angle", text: "high-angle shot looking down" },
     { id: "top", label: "Top down", text: "top-down overhead shot" },
+    { id: "dutch", label: "Dutch tilt", text: "dutch angle, tilted horizon, unease" },
+    { id: "ots", label: "Over the shoulder", text: "over-the-shoulder shot" },
   ] },
   { id: "light", label: "Light", options: [
     { id: "auto", label: "Auto", text: "" },
@@ -83,7 +134,23 @@ export const DIRECTOR_AXES = [
     { id: "mono", label: "Monochrome", text: "monochrome grade" },
     { id: "natural", label: "Natural", text: "natural, true-to-life color" },
   ] },
+  { id: "palette", label: "Palette", options: [
+    { id: "auto", label: "Auto", text: "" },
+    { id: "amber", label: "Warm amber", text: "warm amber and honey color palette" },
+    { id: "steel", label: "Cool steel", text: "cool steel blue and slate color palette" },
+    { id: "neon", label: "Neon", text: "electric magenta and cyan neon color palette" },
+    { id: "earth", label: "Earth tones", text: "earthy ochre, olive and umber color palette" },
+    { id: "pastel", label: "Pastel", text: "soft pastel color palette" },
+    { id: "crimson", label: "Crimson accent", text: "muted palette with a single crimson accent color" },
+    { id: "teal", label: "Teal monochrome", text: "monochromatic teal color palette" },
+  ] },
 ];
+
+/** Picks that used to live under Framing and now have their own Angle axis. */
+const ANGLE_IDS = new Set(["low", "high", "top", "ots"]);
+
+/** Axes whose pick replaces the matching part of a bundled camera preset. */
+const RIG_AXES = ["lens", "focal", "aperture"];
 
 /** Camera moves for video. Each is a full sentence; "free" adds nothing. */
 export const CAMERA_MOVES = [
@@ -203,10 +270,24 @@ export function pickGenre(axes, genre) {
   return { ...axes, ...(opt?.sets || {}), genre };
 }
 
+/**
+ * A camera preset's words given the other picks: the whole preset when no lens,
+ * focal length or aperture is picked, else only the parts the user left to it.
+ */
+export function cameraText(option, axes = {}) {
+  if (!option?.parts) return option?.text || "";
+  const picked = new Set(RIG_AXES.filter((id) => optionOf(id, axes[id]) && axes[id] !== "auto"));
+  if (!picked.size) return option.text;
+  return option.parts.filter(([part]) => !picked.has(part)).map(([, words]) => words).join(", ");
+}
+
 /** The look fragments in prompt order: genre, the other axes, then the era's decade. Unknown ids are ignored. */
 export function directorDirection(direction = EMPTY_DIRECTION) {
   const axes = direction.axes || {};
-  const out = DIRECTOR_AXES.map((a) => optionOf(a.id, axes[a.id] || "auto")?.text).filter(Boolean);
+  const out = DIRECTOR_AXES.map((a) => {
+    const opt = optionOf(a.id, axes[a.id] || "auto");
+    return a.id === "camera" ? cameraText(opt, axes) : opt?.text;
+  }).filter(Boolean);
   if (direction.era !== null && direction.era !== undefined && Number.isFinite(Number(direction.era))) {
     out.push(eraDecade(clampEra(Number(direction.era))).text);
   }
@@ -266,6 +347,9 @@ export function directionSummary(direction = EMPTY_DIRECTION, { video = true } =
 export function normalizeDirection(value) {
   const axes = {};
   for (const [k, v] of Object.entries(value?.axes || {})) if (optionOf(k, v)) axes[k] = v;
+  // A saved Framing angle moves to Angle, unless an angle is already picked.
+  const framing = value?.axes?.framing;
+  if (ANGLE_IDS.has(framing) && !axes.angle) axes.angle = framing;
   const era = Number.isFinite(Number(value?.era)) && value?.era !== null ? clampEra(Number(value.era)) : null;
   return {
     axes,
