@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createReadStream } from 'node:fs';
-import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -820,7 +820,9 @@ test('integration: lint codes fire on synthetic clips', { skip: !hasFfmpeg && 'f
         assert.equal(gate({ lint: r.normal, review: reviewFixture() }).decision, 'promote');
 
         const broken = path.join(dir, 'broken.mp4');
-        spawnSync('sh', ['-c', `echo nope > ${broken}`]);
+        // Not `sh -c 'echo > path'`: on Windows the shell ate the backslashes
+        // and wrote a mangled C:Users…broken.mp4 into the repo root.
+        await writeFile(broken, 'nope\n');
         assert.equal((await lintFile(broken)).result, 'error');
 
         // Vision review over real frames with a mocked Claude reply.
