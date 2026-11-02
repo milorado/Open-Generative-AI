@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 import {
   DIRECTOR_AXES, CAMERA_MOVES, ERA_DECADES, SPEED_RAMPS, EMPTY_DIRECTION,
-  pickGenre, directorDirection, directionText, directedPrompt, directionSummary, normalizeDirection,
+  pickGenre, directorDirection, directionText, directedPrompt, directionSummary, normalizeDirection, cameraText,
   eraDecade, eraGrade, clampEra, rampSpeed, compileSentences,
 } from '../packages/studio/src/director/catalog.js';
 import {
@@ -87,6 +87,46 @@ test('summary labels and normalizing a saved direction', () => {
   assert.deepEqual(normalizeDirection(d), { axes: { genre: 'noir', light: 'chiaroscuro' }, era: 1971, move: 'whip-pan', ramp: 'bullet' });
   assert.deepEqual(normalizeDirection({ era: null, move: 'gone', ramp: 7 }), EMPTY_DIRECTION);
   assert.deepEqual(normalizeDirection(undefined), EMPTY_DIRECTION);
+});
+
+test('a picked lens, focal length or aperture replaces that part of a camera preset', () => {
+  const camera = DIRECTOR_AXES.find((a) => a.id === 'camera');
+  const preset = (id) => camera.options.find((o) => o.id === id);
+  // Nothing picked on the rig axes: the preset reads exactly as before.
+  for (const o of camera.options) assert.equal(cameraText(o, {}), o.text, o.id);
+  assert.equal(cameraText(preset('tele'), { focal: 'auto' }), preset('tele').text);
+  assert.equal(cameraText(preset('large-format'), { focal: '24' }),
+    'shot on a large-format digital cinema camera, aperture f/2, shallow depth of field');
+  assert.equal(cameraText(preset('anamorphic'), { lens: 'vintage', focal: '85' }), '');
+  assert.equal(cameraText(preset('16mm'), { focal: '24' }), preset('16mm').text, 'a body-only preset keeps its words');
+
+  const look = directorDirection({ axes: { camera: 'tele', focal: '24', aperture: '11' } });
+  assert.deepEqual(look, ['24mm wide-angle lens, environmental framing', 'aperture f/11, deep focus, everything sharp']);
+  assert.doesNotMatch(look.join(' '), /135mm|creamy/, 'the preset no longer names a second lens');
+  // Every part of a split preset is one of its own words, and names a rig axis or the body.
+  for (const o of camera.options.filter((x) => x.parts)) {
+    for (const [part, words] of o.parts) {
+      assert.ok(['body', 'lens', 'focal', 'aperture'].includes(part), `${o.id}: ${part}`);
+      assert.ok(words.trim(), o.id);
+    }
+  }
+});
+
+test('angle is its own axis; a saved Framing angle moves there', () => {
+  const look = directorDirection({ axes: { framing: 'close', angle: 'low' } });
+  assert.deepEqual(look, ['close-up on the face', 'low-angle shot looking up, heroic']);
+  assert.deepEqual(normalizeDirection({ axes: { framing: 'low' } }).axes, { angle: 'low' });
+  assert.deepEqual(normalizeDirection({ axes: { framing: 'top', angle: 'dutch' } }).axes, { angle: 'dutch' });
+  assert.deepEqual(normalizeDirection({ axes: { framing: 'medium' } }).axes, { framing: 'medium' });
+});
+
+test('the rig axes and camera bodies never ask for words in the frame', () => {
+  const ids = ['camera', 'lens', 'focal', 'aperture', 'framing', 'angle', 'palette'];
+  for (const axis of DIRECTOR_AXES.filter((a) => ids.includes(a.id))) {
+    for (const o of axis.options) {
+      assert.doesNotMatch(o.text, /\b(text|caption|title|logo|timestamp|subtitle|sign|signs|signage|vhs|camcorder)\b/i, `${axis.id}:${o.id}`);
+    }
+  }
 });
 
 test('era: clamps, snaps to the nearest decade, and blends the grade', () => {
