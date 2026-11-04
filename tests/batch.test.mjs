@@ -120,12 +120,12 @@ test('rows: per-row validation errors', () => {
     const columns = ['id', 'line', 'product', 'avatar', 'duration', 'aspect_ratio', 'resolution'];
     const { runs } = tableToRuns(ugc, columns, [
         { id: 'a', line: 'x', product: 'https://x/p.png', avatar: '', duration: '', aspect_ratio: '', resolution: '' },
-        { id: 'b', line: 'x', product: 'not-a-url', avatar: 'https://x/a.png', duration: '7', aspect_ratio: '2:1', resolution: '' },
+        { id: 'b', line: 'x', product: 'not-a-url', avatar: 'https://x/a.png', duration: '31', aspect_ratio: '2:1', resolution: '' },
         { id: 'b', line: 'x', product: 'https://x/p.png', avatar: 'https://x/a.png', duration: 'ten', aspect_ratio: '', resolution: '4k' },
     ]);
     assert.match(runs[0].errors.join('|'), /Missing Avatar/);
     assert.match(runs[1].errors.join('|'), /not a URL/);
-    assert.match(runs[1].errors.join('|'), /duration "7" is not supported/);
+    assert.match(runs[1].errors.join('|'), /duration "31" is not supported/);
     assert.match(runs[1].errors.join('|'), /aspect_ratio "2:1"/);
     assert.match(runs[2].errors.join('|'), /duration must be a number/);
     assert.match(runs[2].errors.join('|'), /resolution "4k"/);

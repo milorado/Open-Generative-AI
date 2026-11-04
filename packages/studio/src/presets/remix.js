@@ -27,8 +27,9 @@ export const REMIX_MODES = Object.freeze({
 });
 
 export const RECREATE_MODEL = 'seedance-2.5-reference';
-// seedance-2.5-reference durations; generateMarketingStudioAd only forwards
-// prompt, aspect_ratio, duration, resolution, images_list and video_files.
+// The remix picker's durations (the model takes 4-30 s or 'auto');
+// generateMarketingStudioAd forwards prompt, aspect_ratio, duration,
+// resolution, images_list, video_files, audio_files and draft.
 export const RECREATE_DURATIONS = Object.freeze([5, 8, 10, 15]);
 const RECREATE_SETTINGS = new Set(['aspect_ratio', 'resolution']);
 

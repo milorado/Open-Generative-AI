@@ -13,7 +13,8 @@ import CastPromptTextarea, { useCast } from "./CastPromptTextarea.jsx";
 import { directedPrompt } from "../director/catalog.js";
 import { resolveCast } from "../cast/mentions.js";
 import {
-  t2vModels,
+  videoStudioT2vModels as t2vModels,
+  isReferenceVideoModel,
   i2vModels,
   v2vModels,
   getAspectRatiosForVideoModel,
@@ -116,6 +117,9 @@ const VideoReadySvg = () => (
     <polyline points="7 10 10 13 15 8" stroke="#22d3ee" strokeWidth="2.5" />
   </svg>
 );
+
+// 'auto' durations (Seedance 2.5 Reference) let the model pick the length.
+const durationLabel = (d) => (d === "auto" ? "Auto" : `${d}s`);
 
 // ── Dropdown components ───────────────────────────────────────────────────────
 
@@ -1960,7 +1964,7 @@ export default function VideoStudio({
                   >
                     <PromptDurationIcon />
                     <span className={PROMPT_CONTROL_LABEL_CLASS}>
-                      {selectedDuration}s
+                      {durationLabel(selectedDuration)}
                     </span>
                   </button>
                   {openDropdown === "duration" && (
@@ -1981,7 +1985,7 @@ export default function VideoStudio({
                               setOpenDropdown(null);
                             }}
                           >
-                            {d}s
+                            {durationLabel(d)}
                           </PromptMenuItem>
                         ))}
                       </PromptMenuList>

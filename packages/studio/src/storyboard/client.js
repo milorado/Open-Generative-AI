@@ -408,6 +408,8 @@ export function buildRenderParams(panel, sketchUrl, sheets, { model = DEFAULT_RE
 
 // Nearest allowed duration; a tie goes to the longer one so the action fits.
 export function snapDuration(value, allowed = []) {
+    // Words such as 'auto' are not distances; snap among the numbers only.
+    allowed = allowed.filter((a) => typeof a === 'number' && Number.isFinite(a));
     if (!allowed.length) return undefined;
     const v = Number(value);
     if (!Number.isFinite(v)) return allowed[0];

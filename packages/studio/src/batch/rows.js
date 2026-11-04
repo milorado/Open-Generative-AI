@@ -110,6 +110,10 @@ const SINGLE_MEDIA_TARGETS = new Set(['image_url', 'last_image', 'video_url', 'a
 
 function coerceOverride(key, raw, modelInput) {
     const value = String(raw).trim();
+    // A word the enum lists as-is ('auto' among numeric durations) is taken verbatim.
+    if (modelInput?.enum?.some((v) => typeof v === 'string' && v.toLowerCase() === value.toLowerCase() && !Number.isFinite(Number(v)))) {
+        return { value: modelInput.enum.find((v) => typeof v === 'string' && v.toLowerCase() === value.toLowerCase()) };
+    }
     const type = modelInput?.type || (key === 'duration' ? 'int' : 'string');
     let out = value;
     if (type === 'int' || type === 'float') {
