@@ -504,8 +504,11 @@ export default function VideoStudio({
       const ars = isImageMode
         ? getAspectRatiosForI2VModel(modelId)
         : getAspectRatiosForVideoModel(modelId);
+      // The model's declared default when it offers one (Seedance 2.5 Reference
+      // lists 'auto' first but defaults to 16:9 and 5 s), else the first value.
+      const pick = (list, input) => (input && list.includes(input.default) ? input.default : list[0]);
       if (ars.length > 0) {
-        setSelectedAr(ars[0]);
+        setSelectedAr(pick(ars, model?.inputs?.aspect_ratio));
         setShowAr(true);
       } else {
         setShowAr(false);
@@ -515,7 +518,7 @@ export default function VideoStudio({
         ? getDurationsForI2VModel(modelId)
         : getDurationsForModel(modelId);
       if (durations.length > 0) {
-        setSelectedDuration(durations[0]);
+        setSelectedDuration(pick(durations, model?.inputs?.duration));
         setShowDuration(true);
       } else {
         setShowDuration(false);
@@ -525,7 +528,7 @@ export default function VideoStudio({
         ? getResolutionsForI2VModel(modelId)
         : getResolutionsForVideoModel(modelId);
       if (resolutions.length > 0) {
-        setSelectedResolution(resolutions[0]);
+        setSelectedResolution(pick(resolutions, model?.inputs?.resolution));
         setShowResolution(true);
       } else {
         setShowResolution(false);

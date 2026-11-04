@@ -123,6 +123,13 @@ test('castReference: keeps reference videos within fal\'s 30.2 s', () => {
     assert.match(withUnknown.warnings.join(' '), /unknown length/);
 });
 
+test('castReference: a BytePlus face with an expired link and no Library copy warns', () => {
+    const lost = img('b4', 'Ana', { backend: 'byteplus', remoteUrl: 'https://ark.volces.com/b4.png', localUrl: null, finishedAt: NOW - 30 * H });
+    const members = castFromLibrary([lost], { now: NOW });
+    assert.equal(members[0].refs.length, 0);
+    assert.match(castReference('@Ana waves.', members, { now: NOW }).warnings.join(' '), /link has expired.*No Library copy either/);
+});
+
 test('castReference: stale trusted faces warn in the plan', () => {
     const members = castFromLibrary([img('b2', 'Ana', { backend: 'byteplus', remoteUrl: 'https://ark.volces.com/b2.png', finishedAt: NOW - 30 * H })], { now: NOW });
     assert.match(castReference('@Ana waves.', members, { now: NOW }).warnings.join(' '), /link has expired/);

@@ -161,11 +161,15 @@ export function castReference(text, members = [], { picked = [], images = 0, vid
   }
   const handleOf = new Map(voices.map((v) => [v.name, v.handle]));
 
-  // Trust: stale BytePlus originals are worth a warning wherever they go.
+  // Trust: stale BytePlus originals are worth a warning wherever they go,
+  // and so is a BytePlus face that could not be sent at all.
   for (const p of picks) {
     for (const ref of p.refs) {
       if (ref.trust && ref.trust.state !== "fresh") warnings.push(`${p.member.name}: ${trustNote(ref.trust, now)}`);
     }
+  }
+  for (const m of inShot) {
+    for (const trust of m.lostFaces || []) warnings.push(`${m.name}: ${trustNote(trust, now)} No Library copy either, so no picture goes.`);
   }
 
   // Prompt: tag the lines, then write each member's first mention.

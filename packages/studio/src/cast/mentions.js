@@ -123,6 +123,8 @@ export function castFromLibrary(items = [], { now = Date.now() } = {}) {
     if (falFetchable(remote)) member.refs.push({ itemId: item.id, url: remote, thumb: item.url || remote, ...extra });
     else if (item.localUrl) member.refs.push({ itemId: item.id, url: null, localUrl: item.localUrl, thumb: item.localUrl, ...extra });
     else if (trust?.state === "fresh") member.refs.push({ itemId: item.id, url: null, localUrl: null, thumb: trust.original, ...extra });
+    // A BytePlus face whose link expired and has no Library copy: not usable, but worth a warning.
+    else if (trust) (member.lostFaces ||= []).push(trust);
   }
   return [...byName.values()];
 }
