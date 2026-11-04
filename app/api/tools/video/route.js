@@ -2,7 +2,9 @@ import { NextResponse } from 'next/server';
 import { createSlot } from '@/lib/qc/input';
 import { SourceError } from '@/lib/clipping/source';
 import { FalCallError } from '@/lib/clipping/fal';
-import { probeVideo, videoFrame, trimVideo, fitVideo, remuxAudio } from '@/lib/media/tools';
+import { probeVideo, videoFrame, trimVideo, fitVideo, remuxAudio, voiceReference } from '@/lib/media/tools';
+import { getLibrary } from '@/lib/library';
+import { castNameProblem, withCastTag } from 'studio/src/cast/mentions.js';
 import { recordToolResult } from '@/lib/media/record';
 import { describeAction } from '@/lib/media/describe';
 import { AnthropicError } from '@/lib/anthropic';
@@ -17,6 +19,9 @@ import { AnthropicError } from '@/lib/anthropic';
 //   POST { op: 'remux', url, audioFrom, label? }      -> { url, duration, width, height, request_id }
 //        (url's picture with audioFrom's sound: "keep the original audio")
 //   POST { op: 'describe', url }                      -> { action }  (what happens in the clip, in words)
+//   POST { op: 'voiceref', url, name, notes? }        -> { url, seconds, padded, trimmed, request_id, item }
+//        (a cast voice: the clip's sound over a black screen, saved to the
+//        Library titled `name` with the cast tag; see packages/studio/src/cast/voice.js)
 // fit and remux results are finished deliverables, so they are also recorded
 // in the Library (a $0 job) and copied there; frames and trims are intermediate.
 // URLs must be public https; two jobs run at a time, a few more wait.
@@ -25,14 +30,30 @@ export const runtime = 'nodejs';
 export const maxDuration = 300;
 
 const slot = createSlot({ concurrency: 2, maxWaiting: 6 });
-const OPS = new Set(['probe', 'frame', 'trim', 'fit', 'remux', 'describe']);
+const OPS = new Set(['probe', 'frame', 'trim', 'fit', 'remux', 'describe', 'voiceref']);
 const RECORDED = {
     fit: { endpoint: 'tool-fit-to-source', name: 'Fit to source' },
     remux: { endpoint: 'tool-keep-audio', name: 'Original audio' },
+    voiceref: { endpoint: 'tool-voice-reference', name: 'Cast voice reference' },
 };
 
 function recordTool(op, result, label) {
     return recordToolResult({ ...RECORDED[op], label, url: result.url });
+}
+
+// The new Library item becomes the cast member's voice: same title, cast tag.
+function tagVoiceItem(requestId, name, notes) {
+    try {
+        const library = getLibrary();
+        const [output] = library.outputsForRequest(requestId);
+        if (!output) return null;
+        const patch = { title: name, tags: withCastTag([], 'character') };
+        if (typeof notes === 'string' && notes.trim()) patch.notes = notes;
+        return library.updateItem(output.id, patch);
+    } catch (error) {
+        console.warn(`[tools] could not tag the voice reference: ${error.message}`);
+        return null;
+    }
 }
 
 export async function POST(request) {
@@ -49,6 +70,11 @@ export async function POST(request) {
         return NextResponse.json({ error: 'audioFrom must be a public https link' }, { status: 400 });
     }
 
+    const castName = typeof body.name === 'string' ? body.name.trim() : '';
+    if (op === 'voiceref' && castNameProblem(castName)) {
+        return NextResponse.json({ error: castNameProblem(castName) }, { status: 400 });
+    }
+
     if (op === 'describe' && !process.env.ANTHROPIC_API_KEY) {
         return NextResponse.json({ error: 'ANTHROPIC_API_KEY is not configured on the server' }, { status: 503 });
     }
@@ -61,6 +87,14 @@ export async function POST(request) {
         if (op === 'frame') return NextResponse.json(await videoFrame(url, { at: body.at }));
         if (op === 'trim') return NextResponse.json(await trimVideo(url, { start: body.start, end: body.end }));
         if (op === 'describe') return NextResponse.json(await describeAction(url, { apiKey: process.env.ANTHROPIC_API_KEY }));
+        if (op === 'voiceref') {
+            const result = await voiceReference(url);
+            const requestId = recordToolResult({
+                ...RECORDED.voiceref, label: castName, url: result.url,
+                params: { voice_seconds: result.seconds, source_url: url },
+            });
+            return NextResponse.json({ ...result, request_id: requestId, item: tagVoiceItem(requestId, castName, body.notes) });
+        }
         const result = op === 'remux'
             ? await remuxAudio(url, { audioFrom: body.audioFrom })
             : await fitVideo(url, { width: body.width, height: body.height, mode: body.mode === 'contain' ? 'contain' : 'cover' });

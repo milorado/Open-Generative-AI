@@ -10,7 +10,9 @@
 // the cast member named last before it, with or without the @, outside other
 // quotes. "@Mara turns. Mara says: "Hold still." Then Theo: "Okay."" gives the
 // first line to Mara and the second to Theo. A line with no cast name before it
-// gets no tag. Already-tagged lines are left alone, so building twice is safe.
+// gets no tag, unless only one cast member is in the shot: then every line is
+// theirs (a one-presenter preset whose template never names them). Already-
+// tagged lines are left alone, so building twice is safe.
 
 import { SEEDANCE_25_REFERENCE_LIMITS } from "../models.js";
 import { KIND_WORD, allocate, imagesPhrase, mentioned, notesOf, rewrite } from "./mentions.js";
@@ -65,10 +67,11 @@ export function tagVoiceLines(text, speakers) {
   const spans = quoteSpans(src);
   if (!spans.length || !speakers?.some((s) => s.handle)) return src;
   const hits = nameHits(src, speakers, spans);
+  const solo = speakers.length === 1 ? speakers[0] : null;
   let out = "";
   let at = 0;
   for (const q of spans) {
-    const owner = hits.filter((h) => h.at < q.start).pop()?.speaker;
+    const owner = hits.filter((h) => h.at < q.start).pop()?.speaker || solo;
     out += src.slice(at, q.end);
     at = q.end;
     if (!owner?.handle) continue;

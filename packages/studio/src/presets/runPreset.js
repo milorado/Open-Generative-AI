@@ -191,6 +191,11 @@ export function buildPresetParams(preset, { slots = {}, media = {}, overrides = 
     };
 }
 
+// Runs already-built params (buildPresetParams plus changes, e.g. cast refs).
+export function runPresetParams(apiKey, preset, params) {
+    return RUNNERS[preset.kind](apiKey, params);
+}
+
 // Returns the client call's result ({ url, outputs, ... }).
 export async function runPreset(apiKey, preset, { slots, media, overrides, prompt, onRequestId } = {}) {
     const params = buildPresetParams(preset, { slots, media, overrides });

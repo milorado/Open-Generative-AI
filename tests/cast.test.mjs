@@ -9,6 +9,18 @@ import { castReference, tagVoiceLines, voiceTag } from '../packages/studio/src/c
 import { TRUST, VOICE_BED, trustState, trustOf, trustNote, voiceBedPlan } from '../packages/studio/src/cast/voice.js';
 import { toFalInput, getGatewayModel } from '../lib/falGateway.js';
 import { voiceRefArgs } from '../lib/media/tools.js';
+import { ffmpeg, probe, makeTempDir, cleanup } from '../lib/media/ffmpeg.js';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+
+const hasFfmpeg = (() => {
+    try {
+        execFileSync('ffmpeg', ['-hide_banner', '-version'], { stdio: 'ignore' });
+        return true;
+    } catch {
+        return false;
+    }
+})();
 
 const NOW = Date.parse('2026-11-04T12:00:00Z');
 const H = 60 * 60 * 1000;
@@ -75,6 +87,7 @@ test('tagVoiceLines: each line goes to the cast name last before it', () => {
     assert.match(tagVoiceLines('Mara Lee: "Hi."', speakers), /"Hi\." \(ensure the voice matches @Video2\)/);
     assert.equal(tagVoiceLines('He says "Mara, wait."', speakers), 'He says "Mara, wait."', 'a name inside a line does not count');
     assert.equal(tagVoiceLines('"Hello" says Mara.', speakers), '"Hello" says Mara.', 'no name before the line: no tag');
+    assert.equal(tagVoiceLines('They say: "Hello."', [{ name: 'Mara', handle: '@Video1' }]), 'They say: "Hello." (ensure the voice matches @Video1)', 'one cast member in the shot: unnamed lines are theirs');
 });
 
 test('castReference: pictures after the user\'s images, voices after the user\'s videos', () => {
@@ -142,4 +155,93 @@ test('voice bed: black 854x480 at 24 fps over the clip, padded to 3 s and cut at
     assert.ok(args.includes('-shortest'));
     assert.ok(at('-c:v', 'libx264') && at('-pix_fmt', 'yuv420p') && at('-c:a', 'aac') && at('-b:a', '192k'));
     assert.equal(args.at(-1), 'out.mp4');
+});
+
+test('voice bed: the command makes a black mp4 with the voice (local ffmpeg)', { skip: !hasFfmpeg && 'ffmpeg is not installed' }, async () => {
+    const dir = await makeTempDir('cast-voice-test-');
+    try {
+        const short = path.join(dir, 'short.wav');
+        const long = path.join(dir, 'long.wav');
+        await ffmpeg(['-y', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=2', short]);
+        await ffmpeg(['-y', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=20', long]);
+        const a = path.join(dir, 'a.mp4');
+        const b = path.join(dir, 'b.mp4');
+        await ffmpeg(voiceRefArgs(short, a, voiceBedPlan(2)));
+        await ffmpeg(voiceRefArgs(long, b, voiceBedPlan(20)));
+        const pa = await probe(a);
+        const pb = await probe(b);
+        assert.ok(pa.hasVideo && pa.hasAudio);
+        assert.equal(pa.width, 854);
+        assert.equal(pa.height, 480);
+        assert.ok(pa.duration >= 2.9 && pa.duration <= 3.2, `padded to 3 s, got ${pa.duration}`);
+        assert.ok(pb.duration >= 14.9 && pb.duration <= 15.2, `cut at 15 s, got ${pb.duration}`);
+    } finally {
+        await cleanup(dir);
+    }
+});
+
+// ── Storyboard and Batch ───────────────────────────────────────────────────
+
+import { buildReferenceAnimateParams, storyboardCastMembers, mergeCast, isAnimateModel } from '../packages/studio/src/storyboard/client.js';
+import { castRunPlan, rowCast, withCast } from '../packages/studio/src/batch/cast.js';
+import { tableToRuns } from '../packages/studio/src/batch/rows.js';
+import { buildPresetParams } from '../packages/studio/src/presets/runPreset.js';
+import { presets } from '../packages/studio/src/presets/presets.js';
+
+test('storyboard: the frame is @Image1, panel characters bring faces and voices, lines are tagged', () => {
+    const cast = mergeCast([], [
+        { name: 'Mara', description: 'a paramedic', sheetUrl: 'https://v3.fal.media/mara.png', voiceUrl: 'https://v3.fal.media/mara-voice.mp4', voiceSeconds: 12 },
+        { name: 'Theo', description: 'a cashier', sheetUrl: 'https://v3.fal.media/theo.png' },
+    ], () => 'u');
+    assert.equal(cast[0].voiceUrl, 'https://v3.fal.media/mara-voice.mp4', 'mergeCast keeps the Library voice');
+    const panel = {
+        id: 'P1', move: 'static', shot: 'medium', angle: 'eye level', action: 'Mara kneels by the man', duration_sec: 7,
+        characters: [{ name: 'Mara' }, { name: 'Theo' }],
+        dialogue: [{ speaker: 'Mara', line: 'Call 911 now.' }, { speaker: 'Theo', line: 'Okay!' }],
+    };
+    const { params, plan } = buildReferenceAnimateParams(panel, { aspect_ratio: '9:16' }, { cast, firstFrameUrl: 'https://v3.fal.media/frame.png', now: NOW });
+    assert.equal(params.model, 'seedance-2.5-reference');
+    assert.deepEqual(params.images_list, ['https://v3.fal.media/frame.png', 'https://v3.fal.media/mara.png', 'https://v3.fal.media/theo.png']);
+    assert.deepEqual(params.video_files, ['https://v3.fal.media/mara-voice.mp4']);
+    assert.equal(params.duration, 7);
+    assert.equal(params.aspect_ratio, '9:16');
+    assert.match(params.prompt, /^@Image1 is this shot's storyboard frame/);
+    assert.match(params.prompt, /Mara \(the person in @Image2: a paramedic\) is in the shot\./);
+    assert.match(params.prompt, /"Call 911 now\." \(ensure the voice matches @Video1\)/);
+    assert.doesNotMatch(params.prompt, /"Okay!" \(ensure/, 'Theo has no voice');
+    assert.deepEqual(plan.voices.map((v) => v.name), ['Mara']);
+    assert.ok(isAnimateModel('seedance-2.5-reference') && isAnimateModel('seedance-2.0-fast-i2v') && !isAnimateModel('nope'));
+    assert.equal(buildReferenceAnimateParams(panel, {}, { cast, firstFrameUrl: 'f', draft: true }).params.draft, true);
+});
+
+test('storyboard: a fresh BytePlus original is sent instead of the sheet copy; a stale one warns', () => {
+    const fresh = storyboardCastMembers([{ uid: 'a', name: 'Ana', sheetUrl: 'https://v3.fal.media/copy.png', faceOriginal: { original: 'https://ark.volces.com/o.png', at: NOW - H } }], NOW);
+    assert.equal(fresh[0].refs[0].url, 'https://ark.volces.com/o.png');
+    const stale = storyboardCastMembers([{ uid: 'a', name: 'Ana', sheetUrl: 'https://v3.fal.media/copy.png', faceOriginal: { original: 'https://ark.volces.com/o.png', at: NOW - 40 * H } }], NOW);
+    assert.equal(stale[0].refs[0].url, 'https://v3.fal.media/copy.png');
+    assert.equal(stale[0].refs[0].trust.state, 'link-expired');
+});
+
+test('batch: a cast column joins faces after the preset images and voices as @Video', () => {
+    const ugc = presets.find((p) => p.id === 'ugc-testimonial');
+    const { runs } = tableToRuns(ugc, ['id', 'line', 'product', 'avatar', 'cast'], [
+        { id: 'a', line: 'Honestly? It works.', product: 'https://x/p.png', avatar: 'https://x/a.png', cast: 'Mara | Theo' },
+        { id: 'b', line: 'x', product: 'https://x/p.png', avatar: 'https://x/a.png', cast: '' },
+    ]);
+    assert.deepEqual(runs[0].cast, ['Mara', 'Theo']);
+    assert.deepEqual(rowCast(runs[1], ['Mara']), ['Mara'], 'rows without a cast use the default pick');
+    const members = castFromLibrary(library, { now: NOW });
+    const params = buildPresetParams(ugc, { slots: runs[0].slots, media: runs[0].media });
+    const plan = castRunPlan(ugc, params, runs[0].cast, members, { now: NOW });
+    assert.deepEqual(plan.imageRefs.map((r) => r.itemId), ['m1', 't1']);
+    assert.match(plan.prompt, /Mara \(the person in @Image3: a paramedic/);
+    assert.deepEqual(plan.voices.map((v) => v.handle), ['@Video1', '@Video2']);
+    assert.doesNotMatch(plan.prompt, /"Honestly\? It works\." \(ensure/, 'two speakers and no name before the line: no guess');
+    const solo = castRunPlan(ugc, params, ['Mara'], members, { now: NOW });
+    assert.match(solo.prompt, /"Honestly\? It works\." \(ensure the voice matches @Video1\)/, 'one presenter: the template line is theirs');
+    const out = withCast(params, plan, { images: ['https://v3.fal.media/m1.png', 'https://v3.fal.media/t1.png'], voices: ['https://v3.fal.media/mv.mp4'] });
+    assert.deepEqual(out.images_list, ['https://x/p.png', 'https://x/a.png', 'https://v3.fal.media/m1.png', 'https://v3.fal.media/t1.png']);
+    assert.deepEqual(out.video_files, ['https://v3.fal.media/mv.mp4']);
+    const t2v = presets.find((p) => p.kind === 't2v');
+    assert.equal(castRunPlan(t2v, { prompt: 'x' }, ['Mara'], members), null, 'only reference presets take a cast');
 });
