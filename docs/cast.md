@@ -48,7 +48,7 @@ ffmpeg -f lavfi -i color=c=black:s=854x480:r=24 -i voice.mp3 \
 |---|---|---|
 | **Video Studio** | Choose *Seedance 2.5 Reference*, then `@Name` in the prompt | Your uploads first, then cast faces as `@Image…` and cast voices as `@Video…`. The chips under the prompt show "pictures + voice @Video1" or "words only", plus any warnings |
 | **Storyboard** | Cast → *From the Library cast* (face, voice and the face's BytePlus original), then Animate with *Seedance 2.5 Reference* | The panel frame as `@Image1`, the panel characters' faces as `@Image2…`, their voices as `@Video1…`. Each dialogue line is tagged by its speaker |
-| **Batch** | Reference presets only. Use a `cast` column (names, with `\|` or `,` between) or the *Cast in every row* chips | Faces after the preset's own images (UGC Testimonial's product and avatar stay `@Image1` and `@Image2`), voices after its videos |
+| **Batch** | Reference presets only. Use a `cast` column (names, with `\|` or `,` between) or the *Cast in every row* chips | Voices after the preset's videos. If the preset already sends the on-screen person (`person: true`: UGC Testimonial's avatar, every first-aid presenter), the first cast character *is* that person: their name and description point at that image (`@Image2` in UGC), and **no second face is sent**, because two faces for one speaker is the "two Claras" failure. Presets without a person image get the cast faces after their own images |
 
 In all three, the prompt gets the following (`packages/studio/src/cast/reference.js`):
 

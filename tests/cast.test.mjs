@@ -190,7 +190,8 @@ test('voice bed: the command makes a black mp4 with the voice (local ffmpeg)', {
 // ── Storyboard and Batch ───────────────────────────────────────────────────
 
 import { buildReferenceAnimateParams, storyboardCastMembers, mergeCast, isAnimateModel } from '../packages/studio/src/storyboard/client.js';
-import { castRunPlan, rowCast, withCast } from '../packages/studio/src/batch/cast.js';
+import { castRunPlan, presetPerson, rowCast, withCast } from '../packages/studio/src/batch/cast.js';
+const firstAidPresenterIsPerson = () => presets.filter((p) => p.kind === 'reference' && p.id.startsWith('first-aid')).every((p) => p.media.some((m) => m.person));
 import { tableToRuns } from '../packages/studio/src/batch/rows.js';
 import { buildPresetParams } from '../packages/studio/src/presets/runPreset.js';
 import { presets } from '../packages/studio/src/presets/presets.js';
@@ -229,7 +230,7 @@ test('storyboard: a fresh BytePlus original is sent instead of the sheet copy; a
     assert.equal(stale[0].refs[0].trust.state, 'link-expired');
 });
 
-test('batch: a cast column joins faces after the preset images and voices as @Video', () => {
+test('batch: on a preset with a person image the cast brings the voice, not a second face', () => {
     const ugc = presets.find((p) => p.id === 'ugc-testimonial');
     const { runs } = tableToRuns(ugc, ['id', 'line', 'product', 'avatar', 'cast'], [
         { id: 'a', line: 'Honestly? It works.', product: 'https://x/p.png', avatar: 'https://x/a.png', cast: 'Mara | Theo' },
@@ -237,18 +238,38 @@ test('batch: a cast column joins faces after the preset images and voices as @Vi
     ]);
     assert.deepEqual(runs[0].cast, ['Mara', 'Theo']);
     assert.deepEqual(rowCast(runs[1], ['Mara']), ['Mara'], 'rows without a cast use the default pick');
+    assert.deepEqual(presetPerson(ugc, runs[0].media), { handle: '@Image2', label: 'Avatar' });
     const members = castFromLibrary(library, { now: NOW });
     const params = buildPresetParams(ugc, { slots: runs[0].slots, media: runs[0].media });
-    const plan = castRunPlan(ugc, params, runs[0].cast, members, { now: NOW });
-    assert.deepEqual(plan.imageRefs.map((r) => r.itemId), ['m1', 't1']);
-    assert.match(plan.prompt, /Mara \(the person in @Image3: a paramedic/);
-    assert.deepEqual(plan.voices.map((v) => v.handle), ['@Video1', '@Video2']);
+    const plan = castRunPlan(ugc, params, runs[0].cast, members, { media: runs[0].media, now: NOW });
+    assert.deepEqual(plan.imageRefs, [], 'the avatar is the speaker: no cast faces');
+    assert.match(plan.prompt, /Mara \(the person in @Image2: a paramedic/);
+    assert.doesNotMatch(plan.prompt, /100% match the reference\.\n/, 'no second face lock');
+    assert.deepEqual(plan.voices.map((v) => [v.name, v.handle]), [['Mara', '@Video1'], ['Theo', '@Video2']]);
+    assert.match(plan.warnings.join(' '), /Mara's face comes from the preset's Avatar \(@Image2\)/);
+    assert.match(plan.warnings.join(' '), /Theo: the preset has one person image/);
     assert.doesNotMatch(plan.prompt, /"Honestly\? It works\." \(ensure/, 'two speakers and no name before the line: no guess');
-    const solo = castRunPlan(ugc, params, ['Mara'], members, { now: NOW });
+    const solo = castRunPlan(ugc, params, ['Mara'], members, { media: runs[0].media, now: NOW });
     assert.match(solo.prompt, /"Honestly\? It works\." \(ensure the voice matches @Video1\)/, 'one presenter: the template line is theirs');
-    const out = withCast(params, plan, { images: ['https://v3.fal.media/m1.png', 'https://v3.fal.media/t1.png'], voices: ['https://v3.fal.media/mv.mp4'] });
-    assert.deepEqual(out.images_list, ['https://x/p.png', 'https://x/a.png', 'https://v3.fal.media/m1.png', 'https://v3.fal.media/t1.png']);
+    const out = withCast(params, solo, { voices: ['https://v3.fal.media/mv.mp4'] });
+    assert.deepEqual(out.images_list, ['https://x/p.png', 'https://x/a.png']);
     assert.deepEqual(out.video_files, ['https://v3.fal.media/mv.mp4']);
     const t2v = presets.find((p) => p.kind === 't2v');
     assert.equal(castRunPlan(t2v, { prompt: 'x' }, ['Mara'], members), null, 'only reference presets take a cast');
+});
+
+test('batch: a reference preset without a person image gets the cast faces after its own', () => {
+    const preset = {
+        id: 'p', name: 'p', kind: 'reference', model: 'seedance-2.5-reference', template: 'In the shop, {{line}}',
+        slots: [{ key: 'line', label: 'Line', type: 'text' }],
+        media: [{ key: 'product', label: 'Product', accept: 'image', required: true, maps: 'images_list' }],
+    };
+    const members = castFromLibrary(library, { now: NOW });
+    const media = { product: 'https://x/p.png' };
+    const params = buildPresetParams(preset, { slots: { line: 'Mara says "Hi."' }, media });
+    const plan = castRunPlan(preset, params, ['Mara'], members, { media, now: NOW });
+    assert.deepEqual(plan.imageRefs.map((r) => r.itemId), ['m1']);
+    assert.match(plan.prompt, /Mara \(the person in @Image2: a paramedic/);
+    assert.match(plan.prompt, /"Hi\." \(ensure the voice matches @Video1\)/);
+    assert.ok(firstAidPresenterIsPerson(), 'the first-aid presenter is marked as the on-screen person');
 });

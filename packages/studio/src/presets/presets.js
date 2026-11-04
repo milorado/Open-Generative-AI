@@ -13,7 +13,9 @@
 //   slots:       [{ key, label, type: 'text' | 'textarea' | 'select', options?, default?, placeholder?, param?, map? }]
 //                param: send the value as this request field instead of filling the template
 //                map:   { option label: value sent } for a select param slot
-//   media:       [{ key, label, accept: 'image' | 'video' | 'audio', required?, maps }]
+//   media:       [{ key, label, accept: 'image' | 'video' | 'audio', required?, maps, person? }]
+//                person: true marks the image of the person on screen (a Batch
+//                cast then brings that person's voice, not a second face)
 //                maps: 'images_list' | 'image_url' | 'last_image' | 'video_url' | 'video_files' | 'audio_url'
 //   settings:    fixed params sent with the run (aspect_ratio, duration, resolution, ...)
 //   source:      the skill it was distilled from, if any
@@ -185,7 +187,7 @@ export const presets = [
     ],
     media: [
       { key: 'product', label: 'Product', accept: 'image', required: true, maps: 'images_list' },
-      { key: 'avatar', label: 'Avatar', accept: 'image', required: true, maps: 'images_list' },
+      { key: 'avatar', label: 'Avatar', accept: 'image', required: true, maps: 'images_list', person: true },
     ],
     settings: { aspect_ratio: '9:16', duration: 15, resolution: '720p' },
     source: 'ugc-testimonial-factory',

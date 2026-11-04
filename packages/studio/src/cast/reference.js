@@ -101,7 +101,7 @@ const sentence = (s) => s.replace(/\s*$/, "").replace(/([^.!?)])$/, "$1.");
  *   voices                 [{ name, handle, seconds }]
  *   mode                   'none' (no cast in the shot: prompt unchanged) or 'refs'
  */
-export function castReference(text, members = [], { picked = [], images = 0, videos = [], slots, limits = SEEDANCE_25_REFERENCE_LIMITS, now = Date.now() } = {}) {
+export function castReference(text, members = [], { picked = [], images = 0, videos = [], slots, faceFrom = null, limits = SEEDANCE_25_REFERENCE_LIMITS, now = Date.now() } = {}) {
   const src = String(text || "").trim();
   const byKey = new Map(members.map((m) => [m.id, m]));
   const find = (p) => byKey.get(String(p).trim().toLowerCase()) || members.find((m) => m.name.toLowerCase() === String(p).trim().toLowerCase());
@@ -116,9 +116,12 @@ export function castReference(text, members = [], { picked = [], images = 0, vid
   const inShot = [...named, ...extra];
   if (!inShot.length) return { prompt: src, imageRefs: [], voiceRefs: [], members: [], voices: [], warnings, mode: "none" };
 
-  // Pictures: @Image(images+1)… in allocate() order.
+  // Pictures: @Image(images+1)… in allocate() order. With faceFrom (a preset
+  // that already sends the on-screen person, e.g. UGC Testimonial's avatar),
+  // the first character IS that person: no cast pictures go, so the shot
+  // doesn't get a second face for the same speaker.
   const freeImages = Math.max(0, limits.images - images);
-  const picks = allocate(inShot.filter((m) => m.refs.length), Math.min(slots ?? freeImages, freeImages));
+  const picks = faceFrom ? [] : allocate(inShot.filter((m) => m.refs.length), Math.min(slots ?? freeImages, freeImages));
   const where = new Map();
   const imageRefs = [];
   let n = images + 1;
@@ -127,8 +130,14 @@ export function castReference(text, members = [], { picked = [], images = 0, vid
     imageRefs.push(...p.refs);
     n += p.refs.length;
   }
+  const presetPerson = faceFrom ? inShot.find((m) => m.kind === "character") : null;
+  if (presetPerson) {
+    where.set(presetPerson.id, faceFrom.handle);
+    warnings.push(`${presetPerson.name}'s face comes from the preset's ${faceFrom.label || "person image"} (${faceFrom.handle}); their cast pictures are not sent.`);
+  }
   for (const m of inShot) {
-    if (m.refs.length && !where.has(m.id)) warnings.push(`No image slot left for ${m.name}'s picture; only their description goes.`);
+    if (faceFrom && m !== presetPerson && m.kind === "character") warnings.push(`${m.name}: the preset has one person image, so only their description${m.voice ? " and voice" : ""} go.`);
+    else if (!faceFrom && m.refs.length && !where.has(m.id)) warnings.push(`No image slot left for ${m.name}'s picture; only their description goes.`);
   }
 
   // Voices: @Video(videos+1)…, within fal's 10 videos and 30.2 s in total.

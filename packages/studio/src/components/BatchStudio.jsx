@@ -157,7 +157,7 @@ function handleQueueEvent(event) {
 async function runWithCast(p, onRequestId) {
   const params = buildPresetParams(p.preset, { slots: p.slots, media: p.media, overrides: p.overrides });
   if (p.prompt) params.prompt = p.prompt;
-  const plan = castRunPlan(p.preset, params, p.cast.names, p.cast.members);
+  const plan = castRunPlan(p.preset, params, p.cast.names, p.cast.members, { media: p.media });
   if (!plan) return runPresetParams(runtime.apiKey, p.preset, { ...params, onRequestId });
   const upload = libraryCopyUploader(runtime.apiKey);
   runtime.castUploads ||= new Map();
@@ -776,7 +776,7 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
     const i = rows.findIndex((r) => r.uid === uid);
     const run = mapping.runs[i];
     const names = takesCast(preset) ? rowCast(run, castPick) : [];
-    const plan = names.length && run.params ? castRunPlan(preset, run.params, names, castMembers) : null;
+    const plan = names.length && run.params ? castRunPlan(preset, run.params, names, castMembers, { media: run.media }) : null;
     return {
       id: uid,
       payload: {
@@ -795,7 +795,7 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
     if (!takesCast(preset)) return null;
     const i = mapping.runs.findIndex((r) => r.params && rowCast(r, castPick).length);
     if (i < 0) return null;
-    return { row: i + 1, plan: castRunPlan(preset, mapping.runs[i].params, rowCast(mapping.runs[i], castPick), castMembers) };
+    return { row: i + 1, plan: castRunPlan(preset, mapping.runs[i].params, rowCast(mapping.runs[i], castPick), castMembers, { media: mapping.runs[i].media }) };
   }, [preset, mapping, castPick, castMembers]);
 
   const submit = (uids) => {

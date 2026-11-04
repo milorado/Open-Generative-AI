@@ -290,6 +290,8 @@ export async function refUrls(refs, upload, cache = new Map(), { preferOriginal 
   for (const ref of refs) {
     if (preferOriginal && ref.trust?.state === "fresh" && ref.trust.original) { out.push(ref.trust.original); continue; }
     if (ref.url) { out.push(ref.url); continue; }
+    // A fresh BytePlus picture not yet copied to the Library: its original link still works.
+    if (!ref.localUrl && ref.trust?.state === "fresh" && ref.trust.original) { out.push(ref.trust.original); continue; }
     if (cache.has(ref.itemId)) { out.push(cache.get(ref.itemId)); continue; }
     if (!upload || !ref.localUrl) throw new Error("A cast picture is no longer on fal and has no Library copy to send.");
     const url = await upload(ref.localUrl);

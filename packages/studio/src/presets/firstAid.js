@@ -83,6 +83,8 @@ const PRESENTER_MEDIA = Object.freeze({
     accept: 'image',
     required: true,
     maps: 'images_list',
+    // The person on screen: a Batch cast brings their voice, not a second face (batch/cast.js).
+    person: true,
 });
 
 const durationLabel = (s) => `${s} s (about ${wordTarget(s)} spoken words)`;
