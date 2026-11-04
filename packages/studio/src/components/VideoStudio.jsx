@@ -12,7 +12,7 @@ import DirectorControl, { useDirection } from "./DirectorControl.jsx";
 import CastPromptTextarea, { useCast } from "./CastPromptTextarea.jsx";
 import { directedPrompt } from "../director/catalog.js";
 import { refUrls, resolveCast } from "../cast/mentions.js";
-import { castReference } from "../cast/reference.js";
+import { castReference, voiceRegisters } from "../cast/reference.js";
 import { libraryCopyUploader } from "../cast/upload.js";
 import {
   videoStudioT2vModels as t2vModels,
@@ -403,6 +403,8 @@ export default function VideoStudio({
   const castUploads = useRef(new Map()); // Library item id → fal URL of its re-uploaded copy
   // Seedance 2.5 Reference: a 480p draft (draft_id to finish at 1080p on fal).
   const [draftMode, setDraftMode] = useState(false);
+  // Which voice bed cast members send ("" = their default; 'calm' / 'urgent').
+  const [voiceRegister, setVoiceRegister] = useState("");
 
   // ── refs ──
   const containerRef = useRef(null);
@@ -1039,7 +1041,7 @@ export default function VideoStudio({
     // voices as @VideoN (../cast/reference.js), after the user's own uploads.
     const isReference = !imageMode && !v2vMode && isReferenceVideoModel(selectedModel);
     const castPlan = isReference
-      ? castReference(trimmedPrompt, castMembers, { images: uploadedImageUrls.length, videos: uploadedVideoUrl ? [null] : [] })
+      ? castReference(trimmedPrompt, castMembers, { images: uploadedImageUrls.length, videos: uploadedVideoUrl ? [null] : [], register: voiceRegister || null })
       : null;
     const sentPrompt = promptDisabled
       ? ""
@@ -1285,6 +1287,7 @@ export default function VideoStudio({
     direction,
     promptDisabled,
     draftMode,
+    voiceRegister,
   ]);
 
   // ── reset to prompt bar ───────────────────────────────────────────────────
@@ -1329,8 +1332,9 @@ export default function VideoStudio({
   const currentModelObj = getCurrentModel();
   const isExtendMode = currentModelObj?.requiresRequestId;
   const referencePlan = !imageMode && !v2vMode && isReferenceVideoModel(selectedModel) && prompt.trim()
-    ? castReference(prompt.trim(), castMembers, { images: uploadedImageUrls.length, videos: uploadedVideoUrl ? [null] : [] })
+    ? castReference(prompt.trim(), castMembers, { images: uploadedImageUrls.length, videos: uploadedVideoUrl ? [null] : [], register: voiceRegister || null })
     : null;
+  const registersInShot = referencePlan?.mode === "refs" ? voiceRegisters(referencePlan.members) : [];
   const canUploadImageReference =
     (!v2vMode || isMotionControlSelection(selectedModel, v2vMode)) &&
     (!isExtendMode || currentModelObj?.inputs?.images_list);
@@ -2037,6 +2041,20 @@ export default function VideoStudio({
                 >
                   <span className={PROMPT_CONTROL_LABEL_CLASS}>{draftMode ? "Draft 480p" : "Draft"}</span>
                 </button>
+              )}
+
+              {/* Voice bed register: shown when a cast member in the shot has a calm/urgent bed */}
+              {registersInShot.length > 0 && (
+                <select
+                  value={voiceRegister}
+                  onChange={(e) => setVoiceRegister(e.target.value)}
+                  aria-label="Voice bed"
+                  title="Which voice bed the cast sends: one emotional register per bed"
+                  className={promptControlClassName({ active: Boolean(voiceRegister) })}
+                >
+                  <option value="">Voice: default</option>
+                  {registersInShot.map((r) => <option key={r} value={r}>Voice: {r}</option>)}
+                </select>
               )}
 
               {/* Resolution btn */}

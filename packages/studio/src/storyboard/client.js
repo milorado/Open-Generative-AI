@@ -355,7 +355,7 @@ export function mergeCast(cast = [], characters = [], makeUid = () => Math.rando
         const existing = out.find((c) => nameKey(c.name) === nameKey(name));
         // From the Library cast: its voice and the face's trusted original.
         const fromLibrary = {};
-        for (const key of ['voiceUrl', 'voiceSeconds', 'faceOriginal']) if (ch[key]) fromLibrary[key] = ch[key];
+        for (const key of ['voiceUrl', 'voiceSeconds', 'voiceBeds', 'faceOriginal']) if (ch[key]) fromLibrary[key] = ch[key];
         if (existing) {
             if (!text(existing.description).trim() && ch.description) existing.description = text(ch.description);
             if (!existing.sheetUrl && (ch.sheetUrl || ch.sheet_url)) existing.sheetUrl = ch.sheetUrl || ch.sheet_url;
@@ -483,13 +483,19 @@ export function storyboardCastMembers(cast = [], now = Date.now()) {
             if (trust?.state === 'fresh') refs.push({ itemId: c.uid, url: trust.original, trust });
             else if (c.sheetUrl) refs.push({ itemId: c.uid, url: c.sheetUrl, ...(trust ? { trust } : {}) });
             const seconds = Number(c.voiceSeconds);
+            const asSeconds = (s) => (Number.isFinite(Number(s)) && Number(s) > 0 ? Number(s) : null);
+            // Library beds by register ([{ register, url, seconds }]); voiceUrl is the default one.
+            const beds = Array.isArray(c.voiceBeds) && c.voiceBeds.length
+                ? c.voiceBeds.filter((b) => b?.url).map((b, i) => ({ itemId: `${c.uid}-voice-${i}`, url: b.url, seconds: asSeconds(b.seconds), register: b.register || null }))
+                : [];
             return {
                 id: name.toLowerCase(),
                 name,
                 kind: 'character',
                 notes: text(c.description).trim(),
                 refs,
-                voice: c.voiceUrl ? { itemId: `${c.uid}-voice`, url: c.voiceUrl, seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null } : null,
+                voice: c.voiceUrl ? { itemId: `${c.uid}-voice`, url: c.voiceUrl, seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null, register: null } : (beds[0] || null),
+                voices: beds,
             };
         });
 }
@@ -502,12 +508,12 @@ export function storyboardCastMembers(cast = [], now = Date.now()) {
  * Untested on the real model: whether a frame plus a voice reference in one
  * request holds the frame's composition (docs/cast.md).
  */
-export function buildReferenceAnimateParams(panel, storyboard = {}, { cast = [], firstFrameUrl, prompt, resolution, draft = false, now = Date.now() } = {}) {
+export function buildReferenceAnimateParams(panel, storyboard = {}, { cast = [], firstFrameUrl, prompt, resolution, draft = false, register = null, now = Date.now() } = {}) {
     const info = referenceModels.find((m) => m.id === REFERENCE_ANIMATE_MODEL);
     if (!firstFrameUrl) throw new Error('No first frame: draw the panel first');
     const base = text(prompt).trim() || animatePrompt(panel);
     const picked = (panel.characters || []).map((c) => c.name).filter(Boolean);
-    const plan = castReference(base, storyboardCastMembers(cast, now), { picked, images: 1, now });
+    const plan = castReference(base, storyboardCastMembers(cast, now), { picked, images: 1, register, now });
     const lead = "@Image1 is this shot's storyboard frame: match its framing, composition, setting and light.";
     const params = {
         model: REFERENCE_ANIMATE_MODEL,

@@ -273,3 +273,51 @@ test('batch: a reference preset without a person image gets the cast faces after
     assert.match(plan.prompt, /"Hi\." \(ensure the voice matches @Video1\)/);
     assert.ok(firstAidPresenterIsPerson(), 'the first-aid presenter is marked as the on-screen person');
 });
+
+// ── Voice beds by register (one emotional register per bed) ────────────────
+
+import { registerFromTags, withRegisterTag } from '../packages/studio/src/cast/voice.js';
+import { voiceRegisters } from '../packages/studio/src/cast/reference.js';
+
+test('registers: a character may have a default, a calm and an urgent bed; the shot picks one', () => {
+    assert.equal(registerFromTags(['cast', 'voice:urgent']), 'urgent');
+    assert.equal(registerFromTags(['cast']), null);
+    assert.deepEqual(withRegisterTag(['cast', 'voice:calm'], 'urgent'), ['cast', 'voice:urgent']);
+    assert.deepEqual(withRegisterTag(['cast', 'voice:calm'], null), ['cast']);
+    const items = [
+        img('m1', 'Mara'),
+        voice('mv', 'Mara', 12),
+        { ...voice('mu', 'Mara', 13), tags: ['cast', 'voice:urgent'] },
+        { ...voice('mu2', 'Mara', 9), tags: ['cast', 'voice:urgent'] },
+        img('t1', 'Theo'), voice('tv', 'Theo', 10),
+    ];
+    const members = castFromLibrary(items, { now: NOW });
+    const mara = members.find((m) => m.name === 'Mara');
+    assert.deepEqual(mara.voices.map((v) => [v.itemId, v.register]), [['mv', null], ['mu', 'urgent']], 'one bed per register, first wins');
+    assert.deepEqual(voiceRegisters(members), ['urgent']);
+    const calmShot = castReference('@Mara: "Breathe."', members, { now: NOW });
+    assert.equal(calmShot.voiceRefs[0].itemId, 'mv');
+    const urgent = castReference('@Mara: "Call 911!" @Theo: "On it."', members, { register: 'urgent', now: NOW });
+    assert.deepEqual(urgent.voiceRefs.map((v) => v.itemId), ['mu', 'tv']);
+    assert.deepEqual(urgent.voices.map((v) => v.register), ['urgent', null]);
+    assert.match(urgent.warnings.join(' '), /Theo has no "urgent" voice bed; sending their default one/);
+    assert.equal(urgent.voiceRefs.every((v) => /\.mp4$/.test(v.url)), true, 'beds are videos, never audio');
+});
+
+test('registers: Storyboard beds and the Batch voice_register column', () => {
+    const cast = mergeCast([], [{ name: 'Mara', sheetUrl: 'https://v3.fal.media/m.png', voiceBeds: [
+        { register: null, url: 'https://v3.fal.media/calm.mp4', seconds: 12 },
+        { register: 'urgent', url: 'https://v3.fal.media/urgent.mp4', seconds: 13 },
+    ] }], () => 'u');
+    const panel = { id: 'P1', move: 'static', shot: 'medium', angle: 'eye level', action: 'x', duration_sec: 8, characters: [{ name: 'Mara' }], dialogue: [{ speaker: 'Mara', line: 'Push!' }] };
+    const calm = buildReferenceAnimateParams(panel, {}, { cast, firstFrameUrl: 'https://v3.fal.media/f.png' });
+    const urgent = buildReferenceAnimateParams(panel, {}, { cast, firstFrameUrl: 'https://v3.fal.media/f.png', register: 'urgent' });
+    assert.deepEqual(calm.params.video_files, ['https://v3.fal.media/calm.mp4']);
+    assert.deepEqual(urgent.params.video_files, ['https://v3.fal.media/urgent.mp4']);
+    const ugc = presets.find((p) => p.id === 'ugc-testimonial');
+    const { runs } = tableToRuns(ugc, ['id', 'line', 'product', 'avatar', 'cast', 'voice_register'], [
+        { id: 'a', line: 'x', product: 'https://x/p.png', avatar: 'https://x/a.png', cast: 'Mara', voice_register: 'Urgent' },
+    ]);
+    assert.equal(runs[0].voiceRegister, 'urgent');
+    assert.deepEqual(runs[0].errors, []);
+});

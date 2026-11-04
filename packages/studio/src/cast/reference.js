@@ -82,6 +82,24 @@ export function tagVoiceLines(text, speakers) {
   return out + src.slice(at);
 }
 
+/** The member's bed for `register`, else its default (warning when one was asked for). */
+function pickBed(m, register, warnings) {
+  const beds = m.voices?.length ? m.voices : [m.voice];
+  if (!register) return beds.find((b) => !b.register) || beds[0];
+  const hit = beds.find((b) => b.register === register);
+  if (hit) return hit;
+  const fallback = beds.find((b) => !b.register) || beds[0];
+  warnings.push(`${m.name} has no "${register}" voice bed; sending ${fallback.register ? `the "${fallback.register}" one` : "their default one"}.`);
+  return fallback;
+}
+
+/** Every register any of these members has a bed for. */
+export function voiceRegisters(members = []) {
+  const out = new Set();
+  for (const m of members) for (const b of m.voices || []) if (b.register) out.add(b.register);
+  return [...out];
+}
+
 const sentence = (s) => s.replace(/\s*$/, "").replace(/([^.!?)])$/, "$1.");
 
 /**
@@ -94,6 +112,10 @@ const sentence = (s) => s.replace(/\s*$/, "").replace(/([^.!?)])$/, "$1.");
  *     images        how many images are already in images_list (user uploads, preset media)
  *     videos        seconds of each video already in video_files (null = unknown)
  *     slots         how many cast pictures may go (default: the model's free image slots)
+ *     register      which voice bed to send ('calm', 'urgent', …); a character
+ *                   without that bed sends its default one, with a warning
+ *     faceFrom      { handle, label }: the preset already sends the on-screen
+ *                   person; the first character is them and sends no picture
  *     limits        SEEDANCE_25_REFERENCE_LIMITS
  *     now           for the trust ages
  * Returns { prompt, imageRefs, voiceRefs, members, voices, warnings, mode }:
@@ -101,7 +123,7 @@ const sentence = (s) => s.replace(/\s*$/, "").replace(/([^.!?)])$/, "$1.");
  *   voices                 [{ name, handle, seconds }]
  *   mode                   'none' (no cast in the shot: prompt unchanged) or 'refs'
  */
-export function castReference(text, members = [], { picked = [], images = 0, videos = [], slots, faceFrom = null, limits = SEEDANCE_25_REFERENCE_LIMITS, now = Date.now() } = {}) {
+export function castReference(text, members = [], { picked = [], images = 0, videos = [], slots, faceFrom = null, register = null, limits = SEEDANCE_25_REFERENCE_LIMITS, now = Date.now() } = {}) {
   const src = String(text || "").trim();
   const byKey = new Map(members.map((m) => [m.id, m]));
   const find = (p) => byKey.get(String(p).trim().toLowerCase()) || members.find((m) => m.name.toLowerCase() === String(p).trim().toLowerCase());
@@ -152,7 +174,8 @@ export function castReference(text, members = [], { picked = [], images = 0, vid
   const voiceRefs = [];
   for (const m of inShot) {
     if (m.kind !== "character" || !m.voice) continue;
-    const seconds = m.voice.seconds ?? VOICE_BED.maxSeconds;
+    const bed = pickBed(m, register, warnings);
+    const seconds = bed.seconds ?? VOICE_BED.maxSeconds;
     if (videoCount + 1 > limits.videos || files + 1 > limits.files) {
       warnings.push(`No room for ${m.name}'s voice: the model takes ${limits.videos} reference videos and ${limits.files} files in all.`);
       continue;
@@ -165,8 +188,8 @@ export function castReference(text, members = [], { picked = [], images = 0, vid
     files += 1;
     total += seconds;
     const handle = `@Video${videoCount}`;
-    voices.push({ name: m.name, handle, seconds: m.voice.seconds });
-    voiceRefs.push(m.voice);
+    voices.push({ name: m.name, handle, seconds: bed.seconds, register: bed.register ?? null });
+    voiceRefs.push(bed);
   }
   const handleOf = new Map(voices.map((v) => [v.name, v.handle]));
 

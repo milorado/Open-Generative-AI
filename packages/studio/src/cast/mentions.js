@@ -21,7 +21,7 @@
 // (MIT, https://github.com/wexloops/openfield, src/mentions.ts and
 // server/cast.ts at 96cf7c1). See THIRD-PARTY-NOTICES.md.
 
-import { trustOf } from "./voice.js";
+import { registerFromTags, trustOf } from "./voice.js";
 
 export const CAST_TAG = "cast";
 export const CAST_KINDS = ["character", "product", "place"];
@@ -88,8 +88,10 @@ export function falFetchable(url) {
  * plus `trust` ({ original, at, ageMs, state }, ./voice.js trustOf) when
  * BytePlus made the picture. A character's first cast video is its voice:
  *   member.voice = { itemId, url | null, localUrl, seconds | null }
- * (seconds from the voice-bed job's params). Members keep the order their
- * first item came in; refs too.
+ * (seconds from the voice-bed job's params). A character may have one bed per
+ * register (tag "voice:calm", "voice:urgent"): member.voices lists them all,
+ * each with `register` (null = untagged), and member.voice is the first.
+ * Members keep the order their first item came in; refs too.
  */
 export function castFromLibrary(items = [], { now = Date.now() } = {}) {
   const byName = new Map();
@@ -102,20 +104,25 @@ export function castFromLibrary(items = [], { now = Date.now() } = {}) {
     const key = name.toLowerCase();
     let member = byName.get(key);
     if (!member) {
-      member = { id: key, name, kind, notes: "", refs: [], voice: null };
+      member = { id: key, name, kind, notes: "", refs: [], voice: null, voices: [] };
       byName.set(key, member);
     }
     if (!member.notes && item.notes) member.notes = String(item.notes).trim();
     const remote = item.remoteUrl || item.url;
     if (item.kind === "video") {
-      if (member.voice || kind !== "character") continue;
+      if (kind !== "character") continue;
+      const register = registerFromTags(item.tags || []);
+      if (member.voices.some((v) => v.register === register)) continue; // one bed per register
       const seconds = Number(item.params?.voice_seconds);
-      member.voice = {
+      const bed = {
         itemId: item.id,
         url: falFetchable(remote) ? remote : null,
         localUrl: item.localUrl || null,
         seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null,
+        register,
       };
+      member.voices.push(bed);
+      if (!member.voice) member.voice = bed;
       continue;
     }
     const trust = trustOf(item, now);

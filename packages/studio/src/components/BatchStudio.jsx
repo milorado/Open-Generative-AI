@@ -14,6 +14,7 @@ import { useCast } from "./CastPromptTextarea.jsx";
 import { refUrls } from "../cast/mentions.js";
 import { libraryCopyUploader } from "../cast/upload.js";
 import { castRunPlan, rowCast, takesCast, withCast } from "../batch/cast.js";
+import { voiceRegisters } from "../cast/reference.js";
 import {
   parseTable,
   serializeCSV,
@@ -157,7 +158,7 @@ function handleQueueEvent(event) {
 async function runWithCast(p, onRequestId) {
   const params = buildPresetParams(p.preset, { slots: p.slots, media: p.media, overrides: p.overrides });
   if (p.prompt) params.prompt = p.prompt;
-  const plan = castRunPlan(p.preset, params, p.cast.names, p.cast.members, { media: p.media });
+  const plan = castRunPlan(p.preset, params, p.cast.names, p.cast.members, { media: p.media, register: p.cast.register });
   if (!plan) return runPresetParams(runtime.apiKey, p.preset, { ...params, onRequestId });
   const upload = libraryCopyUploader(runtime.apiKey);
   runtime.castUploads ||= new Map();
@@ -376,6 +377,7 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
   // The cast for rows without a cast column (reference presets only).
   const { members: castMembers, refresh: refreshCast } = useCast();
   const [castPick, setCastPick] = useState([]);
+  const [castRegister, setCastRegister] = useState(""); // voice bed for rows without a voice_register column
 
   runtime.apiKey = apiKey;
   runtime.callbacks = { onGenerationComplete, onGenerationError };
@@ -776,7 +778,8 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
     const i = rows.findIndex((r) => r.uid === uid);
     const run = mapping.runs[i];
     const names = takesCast(preset) ? rowCast(run, castPick) : [];
-    const plan = names.length && run.params ? castRunPlan(preset, run.params, names, castMembers, { media: run.media }) : null;
+    const register = run.voiceRegister || castRegister || null;
+    const plan = names.length && run.params ? castRunPlan(preset, run.params, names, castMembers, { media: run.media, register }) : null;
     return {
       id: uid,
       payload: {
@@ -787,7 +790,7 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
         prompt: run.prompt,
         renderedPrompt: plan?.prompt || run.params?.prompt,
         // A snapshot of the members, so a queued row runs with the cast it was queued with.
-        ...(names.length ? { cast: { names, members: castMembers.filter((m) => names.some((n) => n.toLowerCase() === m.name.toLowerCase())) } } : {}),
+        ...(names.length ? { cast: { names, register, members: castMembers.filter((m) => names.some((n) => n.toLowerCase() === m.name.toLowerCase())) } } : {}),
       },
     };
   });
@@ -795,8 +798,9 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
     if (!takesCast(preset)) return null;
     const i = mapping.runs.findIndex((r) => r.params && rowCast(r, castPick).length);
     if (i < 0) return null;
-    return { row: i + 1, plan: castRunPlan(preset, mapping.runs[i].params, rowCast(mapping.runs[i], castPick), castMembers, { media: mapping.runs[i].media }) };
-  }, [preset, mapping, castPick, castMembers]);
+    const run = mapping.runs[i];
+    return { row: i + 1, plan: castRunPlan(preset, run.params, rowCast(run, castPick), castMembers, { media: run.media, register: run.voiceRegister || castRegister || null }) };
+  }, [preset, mapping, castPick, castMembers, castRegister]);
 
   const submit = (uids) => {
     if (!uids.length) return;
@@ -1172,7 +1176,16 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
                       );
                     })}
                   </div>
-                  <p className="text-[10px] text-white/35">Rows with a <code>cast</code> column (names, | between) use their own. Faces go after the preset's images, voices as @Video after its videos; each of a voiced character's lines asks for that voice.</p>
+                  {voiceRegisters(castMembers).length > 0 && (
+                    <label className="text-[11px] text-white/50 flex items-center gap-2">
+                      Voice bed
+                      <select className="bg-[#030303] border border-white/10 rounded-lg px-2 py-1 text-xs" value={castRegister} disabled={locked} onChange={(e) => setCastRegister(e.target.value)}>
+                        <option value="">Default</option>
+                        {voiceRegisters(castMembers).map((r) => <option key={r} value={r}>{r}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  <p className="text-[10px] text-white/35">Rows with a <code>cast</code> column (names, | between) use their own; a <code>voice_register</code> column picks a row's voice bed. Faces go after the preset's images, voices as @Video after its videos; each of a voiced character's lines asks for that voice.</p>
                   {castPreview?.plan?.warnings?.map((w) => <p key={w} className="text-[10px] text-amber-300/80">Row {castPreview.row}: {w}</p>)}
                 </div>
               )}

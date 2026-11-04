@@ -38,7 +38,15 @@ ffmpeg -f lavfi -i color=c=black:s=854x480:r=24 -i voice.mp3 \
 - Clips under 3 s are padded with silence (Seedance rejects < ~2 s). Clips over
   15 s are cut at 15 s, so two voiced characters fit fal's 30.2 s limit on
   reference video.
-- **The voice goes as a video, never as `audio_urls`.** An audio reference only
+- **One emotional register per bed.** A character may have a default bed plus a
+  **calm** and an **urgent** one. Pick the register in *Make voice*, or later in
+  the viewer; it is stored as the tag `voice:calm` / `voice:urgent`. Each shot
+  sends one register, chosen with *Voice* in Video Studio, *Voice bed* in
+  Storyboard's Animate, or Batch's *Voice bed* / `voice_register` column. A
+  character without that bed sends their default one, with a warning.
+- **The voice goes as a video, never as `audio_urls`.** It reaches fal as
+  `video_urls` and BytePlus as a `video_url` item with role `reference_video`.
+  The model's `audio_urls` stays a manual option (T2); the Cast never uses it. An audio reference only
   carries tempo and energy. In the skill's tests an English source came back
   American.
 

@@ -29,6 +29,31 @@ export const VOICE_BED = Object.freeze({
     fps: 24,
 });
 
+/**
+ * Voice-bed registers. Keep one emotional register per bed (the skill: a bed
+ * mixing calm and urgent reads rendered 2.6 semitones off), so a character may
+ * have a calm and an urgent bed. A voice video's tag "voice:<register>" says
+ * which; a bed with no such tag is the character's default.
+ */
+export const VOICE_REGISTERS = Object.freeze(['calm', 'urgent']);
+const REGISTER_TAG = /^voice:([a-z][a-z0-9-]{0,19})$/;
+
+/** "voice:urgent" in tags → "urgent"; none → null. */
+export function registerFromTags(tags = []) {
+    for (const t of tags) {
+        const m = REGISTER_TAG.exec(String(t).trim().toLowerCase());
+        if (m) return m[1];
+    }
+    return null;
+}
+
+/** Tags with the register tag set to `register` (null removes it). */
+export function withRegisterTag(tags = [], register) {
+    const rest = tags.filter((t) => !REGISTER_TAG.test(String(t).trim().toLowerCase()));
+    const r = String(register || '').trim().toLowerCase();
+    return REGISTER_TAG.test(`voice:${r}`) ? [...rest, `voice:${r}`] : rest;
+}
+
 const HOUR = 60 * 60 * 1000;
 export const TRUST = Object.freeze({
     /** The original link stops working this long after generation. */

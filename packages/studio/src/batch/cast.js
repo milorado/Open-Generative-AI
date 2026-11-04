@@ -22,12 +22,13 @@ export function rowCast(run, fallback = []) {
  * when there is no cast or the preset can't take one; otherwise
  * { prompt, imageRefs, voiceRefs, voices, warnings }.
  */
-export function castRunPlan(preset, params, names, members, { media = {}, now = Date.now() } = {}) {
+export function castRunPlan(preset, params, names, members, { media = {}, register = null, now = Date.now() } = {}) {
     if (!takesCast(preset) || !names?.length) return null;
     const plan = castReference(params?.prompt || '', members, {
         picked: names,
         images: (params?.images_list || []).length,
         faceFrom: presetPerson(preset, media),
+        register: register || null,
         // Preset videos (a source clip to remix) have unknown length here.
         videos: (params?.video_files || []).map(() => null),
         now,

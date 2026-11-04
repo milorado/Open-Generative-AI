@@ -5,6 +5,7 @@ import { FalCallError } from '@/lib/clipping/fal';
 import { probeVideo, videoFrame, trimVideo, fitVideo, remuxAudio, voiceReference } from '@/lib/media/tools';
 import { getLibrary } from '@/lib/library';
 import { castNameProblem, withCastTag } from 'studio/src/cast/mentions.js';
+import { withRegisterTag } from 'studio/src/cast/voice.js';
 import { recordToolResult } from '@/lib/media/record';
 import { describeAction } from '@/lib/media/describe';
 import { AnthropicError } from '@/lib/anthropic';
@@ -19,7 +20,7 @@ import { AnthropicError } from '@/lib/anthropic';
 //   POST { op: 'remux', url, audioFrom, label? }      -> { url, duration, width, height, request_id }
 //        (url's picture with audioFrom's sound: "keep the original audio")
 //   POST { op: 'describe', url }                      -> { action }  (what happens in the clip, in words)
-//   POST { op: 'voiceref', url, name, notes? }        -> { url, seconds, padded, trimmed, request_id, item }
+//   POST { op: 'voiceref', url, name, register?, notes? } -> { url, seconds, padded, trimmed, request_id, item }
 //        (a cast voice: the clip's sound over a black screen, saved to the
 //        Library titled `name` with the cast tag; see packages/studio/src/cast/voice.js)
 // fit and remux results are finished deliverables, so they are also recorded
@@ -42,12 +43,13 @@ function recordTool(op, result, label) {
 }
 
 // The new Library item becomes the cast member's voice: same title, cast tag.
-function tagVoiceItem(requestId, name, notes) {
+// `register` ('calm', 'urgent') tags the bed "voice:<register>": one register per bed.
+function tagVoiceItem(requestId, name, notes, register) {
     try {
         const library = getLibrary();
         const [output] = library.outputsForRequest(requestId);
         if (!output) return null;
-        const patch = { title: name, tags: withCastTag([], 'character') };
+        const patch = { title: name, tags: withRegisterTag(withCastTag([], 'character'), register) };
         if (typeof notes === 'string' && notes.trim()) patch.notes = notes;
         return library.updateItem(output.id, patch);
     } catch (error) {
@@ -93,7 +95,7 @@ export async function POST(request) {
                 ...RECORDED.voiceref, label: castName, url: result.url,
                 params: { voice_seconds: result.seconds, source_url: url },
             });
-            return NextResponse.json({ ...result, request_id: requestId, item: tagVoiceItem(requestId, castName, body.notes) });
+            return NextResponse.json({ ...result, request_id: requestId, item: tagVoiceItem(requestId, castName, body.notes, body.register) });
         }
         const result = op === 'remux'
             ? await remuxAudio(url, { audioFrom: body.audioFrom })

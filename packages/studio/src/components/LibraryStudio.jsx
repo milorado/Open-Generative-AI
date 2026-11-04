@@ -18,7 +18,7 @@ import ModelViewer from "./ModelViewer.jsx";
 import { sendToStudio } from "../handoff.js";
 import { isViewableModel } from "../threeD.js";
 import { CAST_KINDS, castKindFromTags, castNameProblem, falFetchable, withCastTag } from "../cast/mentions.js";
-import { VOICE_BED, trustNote, trustOf } from "../cast/voice.js";
+import { VOICE_BED, VOICE_REGISTERS, registerFromTags, trustNote, trustOf, withRegisterTag } from "../cast/voice.js";
 import { libraryCopyUploader } from "../cast/upload.js";
 import { videoTool } from "../muapi.js";
 
@@ -359,6 +359,17 @@ function CastEditor({ item, title, onPatch }) {
           <option key={k} value={k} className="bg-[#0a0a0b]">{k.charAt(0).toUpperCase() + k.slice(1)}</option>
         ))}
       </select>
+      {kind && isVoice && (
+        <select
+          value={registerFromTags(item.tags || []) || ""}
+          onChange={(e) => onPatch({ tags: withRegisterTag(item.tags || [], e.target.value || null) })}
+          className={`${field} mt-2`}
+          aria-label="Voice register"
+        >
+          <option value="" className="bg-[#0a0a0b]">Default voice bed</option>
+          {VOICE_REGISTERS.map((r) => <option key={r} value={r} className="bg-[#0a0a0b]">{r.charAt(0).toUpperCase() + r.slice(1)} bed</option>)}
+        </select>
+      )}
       {kind && (
         <div className="mt-2 space-y-1.5">
           {problem ? (
@@ -392,6 +403,7 @@ function CastEditor({ item, title, onPatch }) {
 // register (packages/studio/src/cast/voice.js).
 function CastVoiceMaker({ item, apiKey, onAdded }) {
   const [name, setName] = useState(item.title || "");
+  const [register, setRegister] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(null);
   const problem = name.trim() ? castNameProblem(name) : null;
@@ -401,9 +413,9 @@ function CastVoiceMaker({ item, apiKey, onAdded }) {
     try {
       const remote = item.remoteUrl || item.url;
       const url = falFetchable(remote) ? remote : await libraryCopyUploader(apiKey)(item.localUrl || item.url);
-      const res = await videoTool("voiceref", { url, name: name.trim() });
+      const res = await videoTool("voiceref", { url, name: name.trim(), register: register || undefined });
       const notes = [res.padded && "padded to 3 s", res.trimmed && `cut to ${VOICE_BED.maxSeconds} s`].filter(Boolean).join(", ");
-      setMessage({ ok: true, text: `Saved the voice of @${name.trim()} (${res.seconds} s${notes ? `, ${notes}` : ""}).` });
+      setMessage({ ok: true, text: `Saved the ${register ? `${register} ` : ""}voice of @${name.trim()} (${res.seconds} s${notes ? `, ${notes}` : ""}).` });
       if (res.item) onAdded?.(res.item);
     } catch (e) {
       setMessage({ ok: false, text: e.message });
@@ -416,10 +428,14 @@ function CastVoiceMaker({ item, apiKey, onAdded }) {
     <div>
       <p className="text-[10px] font-bold uppercase tracking-wider text-white/40 mb-1.5">Cast voice</p>
       <p className="text-[11px] text-white/45 mb-1.5">
-        Turn this into a character's voice reference (the sound over a black screen, which locks a voice in Seedance far better than an audio reference). Best with {VOICE_BED.targetSeconds.join("-")} s of clean speech in one register; longer clips are cut at {VOICE_BED.maxSeconds} s.
+        Turn this into a character's voice reference (the sound over a black screen, which locks a voice in Seedance far better than an audio reference). Best with {VOICE_BED.targetSeconds.join("-")} s of clean speech in one emotional register; longer clips are cut at {VOICE_BED.maxSeconds} s. Make a calm and an urgent bed if the character needs both.
       </p>
       <div className="flex gap-2">
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Character name (the @name)" maxLength={40} className={field} />
+        <select value={register} onChange={(e) => setRegister(e.target.value)} className={`${field} w-auto`} aria-label="Voice register" title="One emotional register per bed: a character may have a calm and an urgent bed">
+          <option value="" className="bg-[#0a0a0b]">Default</option>
+          {VOICE_REGISTERS.map((r) => <option key={r} value={r} className="bg-[#0a0a0b]">{r}</option>)}
+        </select>
         <button type="button" disabled={busy || !name.trim() || Boolean(problem)} onClick={make} className="shrink-0 px-3 py-1.5 rounded-lg bg-[#22d3ee]/15 text-[11px] font-semibold text-[#22d3ee] hover:bg-[#22d3ee]/25 disabled:opacity-40">
           {busy ? "Making…" : "Make voice"}
         </button>
