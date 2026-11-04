@@ -14,7 +14,6 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@google/model-viewer": "4.4.0",
     "@xyflow/react": "^12.10.2",
     "axios": "^1.7.0",
     "lucide-react": "^1.8.0",
@@ -25,7 +24,7 @@
     "react-toastify": "^11.1.0",
     "reactflow": "^11.11.4",
     "remark-gfm": "^4.0.1",
-    "three": "0.183.2"
+    "three": "0.187.0"
   },
   "peerDependencies": {
     "react": ">=18.0.0",

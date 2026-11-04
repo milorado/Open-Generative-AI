@@ -76,7 +76,8 @@ function useStage(canvasRef, modelUrl, shot, aspect, pose, turn) {
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.shadowMap.enabled = true;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      // three r186 removed PCFSoftShadowMap (it fell back to PCF with a warning).
+      renderer.shadowMap.type = THREE.PCFShadowMap;
       const scene = new THREE.Scene();
       scene.background = new THREE.Color(STAGE_BG);
       scene.add(new THREE.HemisphereLight(0xffffff, 0x5a5a5a, 1.4));
