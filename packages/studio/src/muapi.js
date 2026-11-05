@@ -264,6 +264,11 @@ export async function generateVideo(apiKey, params) {
     if (params.image_url) payload.image_url = params.image_url;
     if (params.images_list?.length > 0) payload.images_list = params.images_list;
     if (params.videos_list?.length > 0) payload.videos_list = params.videos_list;
+    // Reference-to-video (Seedance 2.5 Reference in Video Studio): reference
+    // videos (cast voices) and audio, and the 480p draft flag.
+    if (params.video_files?.length > 0) payload.video_files = params.video_files;
+    if (params.audio_files?.length > 0) payload.audio_files = params.audio_files;
+    if (params.draft === true) payload.draft = true;
     return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900, params.idempotencyKey);
 }
 
@@ -312,6 +317,8 @@ export async function generateMarketingStudioAd(apiKey, params) {
         images_list: params.images_list || [],
         video_files: params.video_files || []
     };
+    if (params.audio_files?.length > 0) payload.audio_files = params.audio_files;
+    if (params.draft === true) payload.draft = true;
     return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 900, params.idempotencyKey);
 }
 

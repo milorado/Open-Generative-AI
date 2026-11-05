@@ -128,7 +128,7 @@ const P = {
   // ── Reference-to-video ───────────────────────────────────────────────────
   'seedance-2.5-reference': {
     unit: 'second', usd: 0.473, byResolution: { '480p': 0.2205, '720p': 0.473, '1080p': 1.164 }, aspectMultiplier: { '21:9': 1.32 },
-    videoInputMultiplier: 0.6, length: 'param',
+    videoInputMultiplier: 0.6, length: 'param', autoSeconds: 30, draftResolution: '480p',
     notes: 'For 480p, your request will cost roughly $0.2205 per second of generated video, for 720p, you will be charged roughly $0.4730 per second of generated video, and for 1080p, roughly $1.164 per second of generated video. Your request will cost $0.0214 per 1,000 tokens for 480p and 720p video and roughly $0.0234 per 1,000 tokens for 1080p video. The number of tokens is roughly given by (height of output video * width of output video * (input video duration + output video duration) * 24) / 1024. If video inputs are provided the price is multiplied by 0.6. With video inputs and 720p resolution, the price is roughly $0.2838 per second of generated video. With video references, you will be charged for both input and output videos. (Rechecked 2026-10-22 evening; fal lowered these.)',
   },
 
@@ -308,6 +308,10 @@ function billedSeconds(price, model, params, opts, notes) {
       notes.push(`${price.fixedSeconds}s fixed length`);
       return price.fixedSeconds;
     case 'param': {
+      if (price.autoSeconds && lower(String(params.duration ?? '')) === 'auto') {
+        notes.push(`duration auto → assumed ${price.autoSeconds}s (the most the model may pick)`);
+        return price.autoSeconds;
+      }
       let s = num(params.duration ?? params.duration_seconds);
       if (!Number.isFinite(s) && Number.isFinite(num(params.music_length_ms))) s = num(params.music_length_ms) / 1000;
       if (Number.isFinite(s)) return s;
@@ -361,7 +365,10 @@ export function estimateCost(endpoint, params = {}, opts = {}) {
   params = params || {};
   opts = opts || {};
   const notes = [];
-  const resolution = lower(params.resolution ?? inputDefault(model, 'resolution') ?? price.defaultResolution);
+  // A draft renders at the model's draft resolution whatever resolution says.
+  const draft = price.draftResolution && (params.draft === true || params.draft === 'true');
+  const resolution = draft ? price.draftResolution : lower(params.resolution ?? inputDefault(model, 'resolution') ?? price.defaultResolution);
+  if (draft) notes.push(`draft → ${price.draftResolution}`);
   let usd;
   let basis;
 
@@ -610,9 +617,11 @@ export function estimateBytePlusSeedance(endpoint, params = {}, opts = {}) {
   if (!P.endpoints.includes(endpoint)) return { usd: null, basis: 'unknown' };
   params = params || {};
   const model = gatewayModels[endpoint];
-  const resolution = lower(params.resolution ?? inputDefault(model, 'resolution') ?? '720p');
+  const draft = params.draft === true || params.draft === 'true';
+  // A draft goes to Ark at 480p (lib/byteplus/seedance.js toArkTask).
+  const resolution = draft ? '480p' : lower(params.resolution ?? inputDefault(model, 'resolution') ?? '720p');
   const pixels = P.pixels[resolution] ?? P.pixels['1080p'];
-  const notes = [];
+  const notes = draft ? ['draft → 480p'] : [];
   let seconds = num(params.duration ?? inputDefault(model, 'duration'));
   if (!Number.isFinite(seconds) || seconds <= 0) {
     seconds = P.autoDurationSeconds;

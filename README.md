@@ -183,6 +183,13 @@ trusted face (BytePlus)* in Image Studio. Requests with BytePlus-only inputs sta
 on BytePlus, and face blocks aren't retried on fal. Full rules and workflow:
 **[docs/seedance-faces.md](docs/seedance-faces.md)**.
 
+**Cast with voices.** A cast character is a trusted face, a voice reference (the
+voice over a black screen, made in the Library), a name and one line of
+description. Pick it in Video Studio, Storyboard or Batch on *Seedance 2.5
+Reference*: faces go as `@Image…` and voices as `@Video…`, and each of their
+lines asks for that voice. BytePlus faces keep their original link and age, and
+the studio warns once they go stale. See **[docs/cast.md](docs/cast.md)**.
+
 ### Replicate backend (optional)
 
 With `REPLICATE_API_TOKEN` set, models whose official Replicate listing is

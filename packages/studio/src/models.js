@@ -367,8 +367,20 @@ export const i2vModels = [
   },
 ];
 
-// Reference-to-video: product + avatar images (and optional clips) drive one ad.
-// Used by Marketing Studio rather than the Video Studio pickers.
+// Reference-to-video: images (@Image1…), videos (@Video1…) and audio (@Audio1…)
+// guide one clip. Marketing Studio, Presets/Batch and the Cast use it, and it
+// is in Video Studio's text-to-video picker.
+// fal (checked 2026-11-04): up to 30 images; up to 10 videos of 1.8–30.2 s,
+// ≤ 30.2 s combined; up to 10 audio files (MP3/WAV) of 1.8–30.2 s, ≤ 30.2 s
+// combined; ≤ 50 files in all. duration 4–30 or 'auto' (the model picks).
+// draft renders 480p and returns a draft_id to finish at 1080p within 7 days.
+// A voice goes in as a VIDEO (the voice over a black screen, see
+// ../cast/voice.js): audio references carry tempo and energy, not the voice.
+export const SEEDANCE_25_REFERENCE_LIMITS = Object.freeze({
+  images: 30, videos: 10, audios: 10, files: 50, minClipSeconds: 1.8, maxClipSeconds: 30.2, maxTotalSeconds: 30.2,
+});
+const SEEDANCE_25_REF_DURATIONS = ['auto', ...Array.from({ length: 27 }, (_, i) => i + 4)];
+
 export const referenceModels = [
   {
     id: 'seedance-2.5-reference',
@@ -377,8 +389,16 @@ export const referenceModels = [
     family: 'seedance-2.5',
     provider: 'bytedance',
     provider_name: 'ByteDance',
-    inputs: { prompt, aspect_ratio: aspect(SEEDANCE_RATIOS), duration: duration([5, 8, 10, 15]), resolution: resolution(['720p', '1080p']), images_list: imagesList(30) },
-    fal: { id: 'bytedance/seedance-2.5/us/reference-to-video', fields: ['prompt', 'image_urls', 'video_urls', 'aspect_ratio', 'duration', 'resolution', 'generate_audio'], images: 'image_urls', duration: 'string', defaults: { generate_audio: true } },
+    description: 'Images, videos and audio as @Image1 / @Video1 / @Audio1 references. Cast members bring their face and voice.',
+    inputs: {
+      prompt,
+      aspect_ratio: aspect(['auto', ...SEEDANCE_RATIOS], '16:9'),
+      duration: duration(SEEDANCE_25_REF_DURATIONS, 5),
+      resolution: resolution(['720p', '1080p', '480p']),
+      images_list: imagesList(SEEDANCE_25_REFERENCE_LIMITS.images),
+      draft: { name: 'draft', title: 'Draft (480p preview)', type: 'boolean', default: false, description: 'Renders a cheap 480p preview and returns a draft_id to finish at 1080p within 7 days.' },
+    },
+    fal: { id: 'bytedance/seedance-2.5/us/reference-to-video', fields: ['prompt', 'image_urls', 'video_urls', 'audio_urls', 'aspect_ratio', 'duration', 'resolution', 'draft', 'generate_audio'], images: 'image_urls', duration: 'string', defaults: { generate_audio: true } },
   },
 ];
 
@@ -963,7 +983,10 @@ export const getAspectRatiosForModel = (modelId) => {
 };
 
 
-export const getVideoModelById = (id) => t2vModels.find(m => m.id === id);
+// Video Studio's text-to-video picker also lists the reference models.
+export const videoStudioT2vModels = [...t2vModels, ...referenceModels];
+export const getVideoModelById = (id) => videoStudioT2vModels.find(m => m.id === id);
+export const isReferenceVideoModel = (id) => referenceModels.some(m => m.id === id);
 
 export const getAspectRatiosForVideoModel = (modelId) => {
   const model = getVideoModelById(modelId);

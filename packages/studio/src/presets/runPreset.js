@@ -57,7 +57,7 @@ const SLOT_TYPES = ['text', 'textarea', 'select'];
 const MEDIA_TARGETS_BY_ACCEPT = {
     image: ['images_list', 'image_url', 'last_image'],
     video: ['video_url', 'video_files'],
-    audio: ['audio_url'],
+    audio: ['audio_url', 'audio_files'],
 };
 
 // Whether the preset's model reads a prompt at all (lip-sync and some recast
@@ -116,7 +116,7 @@ export function validatePreset(preset) {
     return null;
 }
 
-const MEDIA_TARGETS = ['images_list', 'image_url', 'last_image', 'video_url', 'video_files', 'audio_url'];
+const MEDIA_TARGETS = ['images_list', 'image_url', 'last_image', 'video_url', 'video_files', 'audio_url', 'audio_files'];
 
 const isMissing = (value) => !value || (Array.isArray(value) && value.length === 0);
 
@@ -127,7 +127,7 @@ function collectMedia(preset, media = {}) {
         const value = media[m.key];
         if (isMissing(value)) continue;
         const list = Array.isArray(value) ? value : [value];
-        if (m.maps === 'images_list' || m.maps === 'video_files') {
+        if (m.maps === 'images_list' || m.maps === 'video_files' || m.maps === 'audio_files') {
             out[m.maps] = [...(out[m.maps] || []), ...list];
         } else {
             out[m.maps] = list[0];
@@ -189,6 +189,11 @@ export function buildPresetParams(preset, { slots = {}, media = {}, overrides = 
         ...overrides,
         ...collectMedia(preset, media),
     };
+}
+
+// Runs already-built params (buildPresetParams plus changes, e.g. cast refs).
+export function runPresetParams(apiKey, preset, params) {
+    return RUNNERS[preset.kind](apiKey, params);
 }
 
 // Returns the client call's result ({ url, outputs, ... }).

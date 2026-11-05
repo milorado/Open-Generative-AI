@@ -17,7 +17,10 @@ import {
 import ModelViewer from "./ModelViewer.jsx";
 import { sendToStudio } from "../handoff.js";
 import { isViewableModel } from "../threeD.js";
-import { CAST_KINDS, castKindFromTags, castNameProblem, withCastTag } from "../cast/mentions.js";
+import { CAST_KINDS, castKindFromTags, castNameProblem, falFetchable, withCastTag } from "../cast/mentions.js";
+import { VOICE_BED, VOICE_REGISTERS, registerFromTags, trustNote, trustOf, withRegisterTag } from "../cast/voice.js";
+import { libraryCopyUploader } from "../cast/upload.js";
+import { videoTool } from "../muapi.js";
 
 // Library Studio: every output of every gateway job, from every studio and
 // device (server-side, app/api/library), with filters, favorites, tags, a
@@ -332,8 +335,12 @@ function HyperframesPanel({ item, media, onDone, onError }) {
 
 // Cast: an image with a title and the "cast" tag can be @mentioned by its
 // title in Image and Video Studio prompts (packages/studio/src/cast/mentions.js).
+// A cast video with the same title is that character's voice reference (the
+// voice over a black screen), sent to Seedance 2.5 Reference as @VideoN.
 function CastEditor({ item, title, onPatch }) {
   const kind = castKindFromTags(item.tags || []);
+  const isVoice = item.kind === "video";
+  const trust = item.kind === "image" ? trustOf(item) : null;
   const [notes, setNotes] = useState(item.notes || "");
   useEffect(() => setNotes(item.notes || ""), [item.id, item.notes]);
   const problem = kind ? castNameProblem(title) : null;
@@ -348,19 +355,33 @@ function CastEditor({ item, title, onPatch }) {
         aria-label="Cast role"
       >
         <option value="" className="bg-[#0a0a0b]">Not in the cast</option>
-        {CAST_KINDS.map((k) => (
+        {(isVoice ? ["character"] : CAST_KINDS).map((k) => (
           <option key={k} value={k} className="bg-[#0a0a0b]">{k.charAt(0).toUpperCase() + k.slice(1)}</option>
         ))}
       </select>
+      {kind && isVoice && (
+        <select
+          value={registerFromTags(item.tags || []) || ""}
+          onChange={(e) => onPatch({ tags: withRegisterTag(item.tags || [], e.target.value || null) })}
+          className={`${field} mt-2`}
+          aria-label="Voice register"
+        >
+          <option value="" className="bg-[#0a0a0b]">Default voice bed</option>
+          {VOICE_REGISTERS.map((r) => <option key={r} value={r} className="bg-[#0a0a0b]">{r.charAt(0).toUpperCase() + r.slice(1)} bed</option>)}
+        </select>
+      )}
       {kind && (
         <div className="mt-2 space-y-1.5">
           {problem ? (
             <p className="text-[11px] text-amber-300/80">{problem}</p>
           ) : (
             <p className="text-[11px] text-white/45">
-              Type <span className="text-[#22d3ee]">@{title.trim()}</span> in an Image or Video Studio prompt. Images with the same title are one cast member with several pictures.
+              {isVoice
+                ? <>The voice of <span className="text-[#22d3ee]">@{title.trim()}</span>: on Seedance 2.5 Reference it goes along as a reference video and each of their lines asks for this voice. Give the face picture the same title.</>
+                : <>Type <span className="text-[#22d3ee]">@{title.trim()}</span> in an Image or Video Studio prompt. Images with the same title are one cast member with several pictures; a cast video with the same title is their voice.</>}
             </p>
           )}
+          {trust && <p className={`text-[11px] ${trust.state === "fresh" ? "text-emerald-300/80" : "text-amber-300/80"}`}>{trustNote(trust)}</p>}
           <textarea
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
@@ -376,7 +397,56 @@ function CastEditor({ item, title, onPatch }) {
   );
 }
 
-function Viewer({ item, onClose, onChange, onDeleted, onComplete, onError }) {
+// Makes a cast voice reference from this audio (or a video's sound): the
+// server lays it over a black screen (ffmpeg, free) and saves it to the Library
+// with the name as title and the cast tag. Use 12-15 s of clean speech in one
+// register (packages/studio/src/cast/voice.js).
+function CastVoiceMaker({ item, apiKey, onAdded }) {
+  const [name, setName] = useState(item.title || "");
+  const [register, setRegister] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState(null);
+  const problem = name.trim() ? castNameProblem(name) : null;
+  const make = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const remote = item.remoteUrl || item.url;
+      const url = falFetchable(remote) ? remote : await libraryCopyUploader(apiKey)(item.localUrl || item.url);
+      const res = await videoTool("voiceref", { url, name: name.trim(), register: register || undefined });
+      const notes = [res.padded && "padded to 3 s", res.trimmed && `cut to ${VOICE_BED.maxSeconds} s`].filter(Boolean).join(", ");
+      setMessage({ ok: true, text: `Saved the ${register ? `${register} ` : ""}voice of @${name.trim()} (${res.seconds} s${notes ? `, ${notes}` : ""}).` });
+      if (res.item) onAdded?.(res.item);
+    } catch (e) {
+      setMessage({ ok: false, text: e.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const field = "w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[12px] text-white placeholder:text-white/25 focus:outline-none focus:border-[#22d3ee]/50";
+  return (
+    <div>
+      <p className="text-[10px] font-bold uppercase tracking-wider text-white/40 mb-1.5">Cast voice</p>
+      <p className="text-[11px] text-white/45 mb-1.5">
+        Turn this into a character's voice reference (the sound over a black screen, which locks a voice in Seedance far better than an audio reference). Best with {VOICE_BED.targetSeconds.join("-")} s of clean speech in one emotional register; longer clips are cut at {VOICE_BED.maxSeconds} s. Make a calm and an urgent bed if the character needs both.
+      </p>
+      <div className="flex gap-2">
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Character name (the @name)" maxLength={40} className={field} />
+        <select value={register} onChange={(e) => setRegister(e.target.value)} className={`${field} w-auto`} aria-label="Voice register" title="One emotional register per bed: a character may have a calm and an urgent bed">
+          <option value="" className="bg-[#0a0a0b]">Default</option>
+          {VOICE_REGISTERS.map((r) => <option key={r} value={r} className="bg-[#0a0a0b]">{r}</option>)}
+        </select>
+        <button type="button" disabled={busy || !name.trim() || Boolean(problem)} onClick={make} className="shrink-0 px-3 py-1.5 rounded-lg bg-[#22d3ee]/15 text-[11px] font-semibold text-[#22d3ee] hover:bg-[#22d3ee]/25 disabled:opacity-40">
+          {busy ? "Making…" : "Make voice"}
+        </button>
+      </div>
+      {problem && <p className="mt-1 text-[11px] text-amber-300/80">{problem}</p>}
+      {message && <p className={`mt-1 text-[11px] ${message.ok ? "text-emerald-300/80" : "text-amber-300/80"}`}>{message.text}</p>}
+    </div>
+  );
+}
+
+function Viewer({ item, apiKey, onClose, onChange, onAdded, onDeleted, onComplete, onError }) {
   const [title, setTitle] = useState(item.title || "");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -520,7 +590,8 @@ function Viewer({ item, onClose, onChange, onDeleted, onComplete, onError }) {
             <TagEditor tags={item.tags || []} onChange={(tags) => patch({ tags })} />
           </div>
 
-          {item.kind === "image" && <CastEditor item={item} title={title} onPatch={patch} />}
+          {(item.kind === "image" || item.kind === "video") && <CastEditor item={item} title={title} onPatch={patch} />}
+          {(item.kind === "audio" || (item.kind === "video" && !castKindFromTags(item.tags || []))) && <CastVoiceMaker item={item} apiKey={apiKey} onAdded={onAdded} />}
 
           {item.copyStatus === "error" || item.copyStatus === "skipped" ? (
             <p className="text-[11px] text-amber-300/80 break-words">
@@ -1033,8 +1104,13 @@ export default function LibraryStudio({ apiKey, onGenerationComplete, onGenerati
       {openItem && (
         <Viewer
           item={openItem}
+          apiKey={apiKey}
           onClose={() => setOpenId(null)}
           onChange={replaceItem}
+          onAdded={(added) => {
+            setItems((prev) => [added, ...prev.filter((i) => i.id !== added.id)]);
+            setTotal((t) => t + 1);
+          }}
           onDeleted={(id) => {
             setItems((prev) => prev.filter((i) => i.id !== id));
             setTotal((t) => Math.max(0, t - 1));

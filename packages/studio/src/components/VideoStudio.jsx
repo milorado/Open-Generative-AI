@@ -11,9 +11,12 @@ import ProviderBadge from "./ProviderBadge.jsx";
 import DirectorControl, { useDirection } from "./DirectorControl.jsx";
 import CastPromptTextarea, { useCast } from "./CastPromptTextarea.jsx";
 import { directedPrompt } from "../director/catalog.js";
-import { resolveCast } from "../cast/mentions.js";
+import { refUrls, resolveCast } from "../cast/mentions.js";
+import { castReference, voiceRegisters } from "../cast/reference.js";
+import { libraryCopyUploader } from "../cast/upload.js";
 import {
-  t2vModels,
+  videoStudioT2vModels as t2vModels,
+  isReferenceVideoModel,
   i2vModels,
   v2vModels,
   getAspectRatiosForVideoModel,
@@ -116,6 +119,9 @@ const VideoReadySvg = () => (
     <polyline points="7 10 10 13 15 8" stroke="#22d3ee" strokeWidth="2.5" />
   </svg>
 );
+
+// 'auto' durations (Seedance 2.5 Reference) let the model pick the length.
+const durationLabel = (d) => (d === "auto" ? "Auto" : `${d}s`);
 
 // ── Dropdown components ───────────────────────────────────────────────────────
 
@@ -394,6 +400,11 @@ export default function VideoStudio({
   // ── director picks and cast (compiled into the prompt at submit) ──
   const [direction, setDirection] = useDirection("tomaclip_director_video_v1");
   const { members: castMembers, refresh: refreshCast } = useCast();
+  const castUploads = useRef(new Map()); // Library item id → fal URL of its re-uploaded copy
+  // Seedance 2.5 Reference: a 480p draft (draft_id to finish at 1080p on fal).
+  const [draftMode, setDraftMode] = useState(false);
+  // Which voice bed cast members send ("" = their default; 'calm' / 'urgent').
+  const [voiceRegister, setVoiceRegister] = useState("");
 
   // ── refs ──
   const containerRef = useRef(null);
@@ -451,6 +462,7 @@ export default function VideoStudio({
     if (getCurrentResolutions(selectedModel).length > 0) params.resolution = selectedResolution;
     if (selectedQuality) params.quality = selectedQuality;
     if (imageMode && uploadedImageUrls.length > 0) params.images_list = uploadedImageUrls;
+    if (!imageMode && draftMode && model?.inputs?.draft) params.draft = true;
     return formatCostRange(costRange(endpoint, params));
   })();
 
@@ -494,8 +506,11 @@ export default function VideoStudio({
       const ars = isImageMode
         ? getAspectRatiosForI2VModel(modelId)
         : getAspectRatiosForVideoModel(modelId);
+      // The model's declared default when it offers one (Seedance 2.5 Reference
+      // lists 'auto' first but defaults to 16:9 and 5 s), else the first value.
+      const pick = (list, input) => (input && list.includes(input.default) ? input.default : list[0]);
       if (ars.length > 0) {
-        setSelectedAr(ars[0]);
+        setSelectedAr(pick(ars, model?.inputs?.aspect_ratio));
         setShowAr(true);
       } else {
         setShowAr(false);
@@ -505,7 +520,7 @@ export default function VideoStudio({
         ? getDurationsForI2VModel(modelId)
         : getDurationsForModel(modelId);
       if (durations.length > 0) {
-        setSelectedDuration(durations[0]);
+        setSelectedDuration(pick(durations, model?.inputs?.duration));
         setShowDuration(true);
       } else {
         setShowDuration(false);
@@ -515,7 +530,7 @@ export default function VideoStudio({
         ? getResolutionsForI2VModel(modelId)
         : getResolutionsForVideoModel(modelId);
       if (resolutions.length > 0) {
-        setSelectedResolution(resolutions[0]);
+        setSelectedResolution(pick(resolutions, model?.inputs?.resolution));
         setShowResolution(true);
       } else {
         setShowResolution(false);
@@ -926,7 +941,7 @@ export default function VideoStudio({
         // Model-native video reference (e.g. Seedance 2.0 Extend with inputs.video_files):
         // keep the current model & mode; just store the video URL as a reference
         const currentT2VOrExtend = t2vModels.find((m) => m.id === selectedModel);
-        if (currentT2VOrExtend?.inputs?.video_files) {
+        if (currentT2VOrExtend?.inputs?.video_files || isReferenceVideoModel(selectedModel)) {
           setPromptDisabled(false);
         } else {
           // Default v2v flow (e.g. watermark remover) — auto-pick the first v2v model
@@ -1022,9 +1037,15 @@ export default function VideoStudio({
     // video model in this studio takes extra reference images), then the
     // Director picks (sent even with an empty prompt, e.g. a start frame plus
     // Push In). History keeps what the user typed.
+    // Seedance 2.5 Reference instead sends cast pictures as @ImageN and cast
+    // voices as @VideoN (../cast/reference.js), after the user's own uploads.
+    const isReference = !imageMode && !v2vMode && isReferenceVideoModel(selectedModel);
+    const castPlan = isReference
+      ? castReference(trimmedPrompt, castMembers, { images: uploadedImageUrls.length, videos: uploadedVideoUrl ? [null] : [], register: voiceRegister || null })
+      : null;
     const sentPrompt = promptDisabled
       ? ""
-      : directedPrompt(resolveCast(trimmedPrompt, castMembers).prompt, direction, { video: true });
+      : directedPrompt(castPlan ? castPlan.prompt : resolveCast(trimmedPrompt, castMembers).prompt, direction, { video: true });
 
     if (v2vMode) {
       if (!uploadedVideoUrl) {
@@ -1180,6 +1201,18 @@ export default function VideoStudio({
           params.aspect_ratio = selectedAr;
         }
 
+        if (isReference) {
+          const upload = libraryCopyUploader(apiKey);
+          // A fresh BytePlus original goes as its own link: the only trusted form.
+          const castImages = await refUrls(castPlan.imageRefs, upload, castUploads.current, { preferOriginal: true });
+          const castVoices = await refUrls(castPlan.voiceRefs, upload, castUploads.current);
+          const images = [...uploadedImageUrls, ...castImages];
+          const videos = [...(uploadedVideoUrl ? [uploadedVideoUrl] : []), ...castVoices];
+          if (images.length) params.images_list = images;
+          if (videos.length) params.video_files = videos;
+          if (draftMode) params.draft = true;
+        }
+
         const durations = getDurationsForModel(selectedModel);
         if (durations.length > 0) params.duration = selectedDuration;
         const resolutions = getResolutionsForVideoModel(selectedModel);
@@ -1253,6 +1286,8 @@ export default function VideoStudio({
     castMembers,
     direction,
     promptDisabled,
+    draftMode,
+    voiceRegister,
   ]);
 
   // ── reset to prompt bar ───────────────────────────────────────────────────
@@ -1296,6 +1331,10 @@ export default function VideoStudio({
     canvasModel === "seedance-v2.0-t2v" || canvasModel === "seedance-v2.0-i2v";
   const currentModelObj = getCurrentModel();
   const isExtendMode = currentModelObj?.requiresRequestId;
+  const referencePlan = !imageMode && !v2vMode && isReferenceVideoModel(selectedModel) && prompt.trim()
+    ? castReference(prompt.trim(), castMembers, { images: uploadedImageUrls.length, videos: uploadedVideoUrl ? [null] : [], register: voiceRegister || null })
+    : null;
+  const registersInShot = referencePlan?.mode === "refs" ? voiceRegisters(referencePlan.members) : [];
   const canUploadImageReference =
     (!v2vMode || isMotionControlSelection(selectedModel, v2vMode)) &&
     (!isExtendMode || currentModelObj?.inputs?.images_list);
@@ -1560,8 +1599,8 @@ export default function VideoStudio({
                 </div>
               )}
 
-              {/* Multiple images layout if supported */}
-              {imageMode && getMaxImagesForI2VModel(selectedModel) > 2 && (
+              {/* Multiple images layout if supported (also the reference model's @Image1…) */}
+              {((imageMode && getMaxImagesForI2VModel(selectedModel) > 2) || (!imageMode && !v2vMode && isReferenceVideoModel(selectedModel))) && (
                 <>
                   {uploadedImageUrls.map((url, idx) => (
                     <div key={url} className={PROMPT_MEDIA_PREVIEW_CLASS}>
@@ -1786,6 +1825,7 @@ export default function VideoStudio({
                 onValueChange={setPrompt}
                 onFocus={() => refreshCast()}
                 members={v2vMode ? [] : castMembers}
+                plan={referencePlan?.mode === "refs" ? referencePlan : null}
                 placeholder={promptPlaceholder}
                 disabled={promptDisabled}
               />
@@ -1960,7 +2000,7 @@ export default function VideoStudio({
                   >
                     <PromptDurationIcon />
                     <span className={PROMPT_CONTROL_LABEL_CLASS}>
-                      {selectedDuration}s
+                      {durationLabel(selectedDuration)}
                     </span>
                   </button>
                   {openDropdown === "duration" && (
@@ -1981,13 +2021,40 @@ export default function VideoStudio({
                               setOpenDropdown(null);
                             }}
                           >
-                            {d}s
+                            {durationLabel(d)}
                           </PromptMenuItem>
                         ))}
                       </PromptMenuList>
                     </PromptPopover>
                   )}
                 </div>
+              )}
+
+              {/* Draft toggle (Seedance 2.5 Reference): 480p preview */}
+              {!imageMode && !v2vMode && currentModelObj?.inputs?.draft && (
+                <button
+                  type="button"
+                  onClick={() => setDraftMode((d) => !d)}
+                  title={currentModelObj.inputs.draft.description}
+                  aria-pressed={draftMode}
+                  className={promptControlClassName({ active: draftMode })}
+                >
+                  <span className={PROMPT_CONTROL_LABEL_CLASS}>{draftMode ? "Draft 480p" : "Draft"}</span>
+                </button>
+              )}
+
+              {/* Voice bed register: shown when a cast member in the shot has a calm/urgent bed */}
+              {registersInShot.length > 0 && (
+                <select
+                  value={voiceRegister}
+                  onChange={(e) => setVoiceRegister(e.target.value)}
+                  aria-label="Voice bed"
+                  title="Which voice bed the cast sends: one emotional register per bed"
+                  className={promptControlClassName({ active: Boolean(voiceRegister) })}
+                >
+                  <option value="">Voice: default</option>
+                  {registersInShot.map((r) => <option key={r} value={r}>Voice: {r}</option>)}
+                </select>
               )}
 
               {/* Resolution btn */}
