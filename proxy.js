@@ -5,7 +5,9 @@ import { FAL_UPLOAD_HOSTS } from '@/lib/upload';
 // connect-src: our own /api routes, plus fal's CDN, which the studios fetch
 // finished files from for download and which uploads are PUT to directly from
 // the browser (signed URLs from /api/api/v1/upload_url, see lib/upload.js).
-const CONNECT_SRC = ["'self'", ...FAL_UPLOAD_HOSTS.map((host) => `https://${host}`)].join(' ');
+// blob: is for the 3D viewer: three's GLTFLoader fetches a GLB's embedded
+// textures from blob: URLs it made itself; without it models render untextured.
+const CONNECT_SRC = ["'self'", 'blob:', ...FAL_UPLOAD_HOSTS.map((host) => `https://${host}`)].join(' ');
 
 function addSecurityHeaders(response) {
     // Prevent MIME type sniffing (CWE-693)

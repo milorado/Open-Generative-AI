@@ -207,7 +207,7 @@ Code: `lib/replicate/`.
 
 Sidebar → **3D**: image or text to a textured 3D model (GLB) with Tripo P2
 (clean, game-ready topology) or H3.1 (more detail, cheaper), shown in an
-in-browser viewer (`<model-viewer>`) and saved in the Library under **3D**.
+in-browser three.js viewer (orbit, turntable, animation clips) and saved in the Library under **3D**.
 With `TRIPO_API_KEY` set, the four endpoints run on Tripo's own API; fal's
 Tripo listings are the fallback at the same price. Content-policy refusals
 aren't retried on fal.
