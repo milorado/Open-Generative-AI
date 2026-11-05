@@ -11,8 +11,11 @@ import {
     getAspectRatiosForI2VModel,
     getDurationsForI2VModel,
     getResolutionsForI2VModel,
+    referenceModels,
 } from '../models.js';
 import { serializeCSV } from '../batch/csv.js';
+import { castReference } from '../cast/reference.js';
+import { trustState } from '../cast/voice.js';
 
 export const PLANNER_URL = '/api/storyboard';
 export const SKETCH_MODEL_REFS = 'flux-2-klein-edit'; // i2i, up to 4 reference images
@@ -21,6 +24,10 @@ export const MAX_SKETCH_REFS = 4;
 export const RENDER_MODELS = ['nano-banana-2.1-edit', 'nano-banana-pro-edit'];
 export const DEFAULT_RENDER_MODEL = 'nano-banana-2.1-edit';
 export const DEFAULT_ANIMATE_MODEL = 'seedance-2.0-fast-i2v';
+// Animate with the cast's faces and voices (Seedance 2.5 Reference): the panel
+// frame goes in as @Image1, a reference, not a locked start frame.
+export const REFERENCE_ANIMATE_MODEL = 'seedance-2.5-reference';
+export const isAnimateModel = (id) => id === REFERENCE_ANIMATE_MODEL || Boolean(getI2VModelById(id));
 export const MAX_PANELS_LIMIT = 60;
 
 // ── Planner ──────────────────────────────────────────────────────────────────
@@ -346,11 +353,15 @@ export function mergeCast(cast = [], characters = [], makeUid = () => Math.rando
         const name = text(ch?.name).trim();
         if (!name) continue;
         const existing = out.find((c) => nameKey(c.name) === nameKey(name));
+        // From the Library cast: its voice and the face's trusted original.
+        const fromLibrary = {};
+        for (const key of ['voiceUrl', 'voiceSeconds', 'voiceBeds', 'faceOriginal']) if (ch[key]) fromLibrary[key] = ch[key];
         if (existing) {
             if (!text(existing.description).trim() && ch.description) existing.description = text(ch.description);
             if (!existing.sheetUrl && (ch.sheetUrl || ch.sheet_url)) existing.sheetUrl = ch.sheetUrl || ch.sheet_url;
+            for (const [key, value] of Object.entries(fromLibrary)) if (!existing[key]) existing[key] = value;
         } else {
-            out.push({ uid: makeUid(), name, description: text(ch.description), sheetUrl: ch.sheetUrl || ch.sheet_url || '' });
+            out.push({ uid: makeUid(), name, description: text(ch.description), sheetUrl: ch.sheetUrl || ch.sheet_url || '', ...fromLibrary });
         }
     }
     return out;
@@ -408,6 +419,8 @@ export function buildRenderParams(panel, sketchUrl, sheets, { model = DEFAULT_RE
 
 // Nearest allowed duration; a tie goes to the longer one so the action fits.
 export function snapDuration(value, allowed = []) {
+    // Words such as 'auto' are not distances; snap among the numbers only.
+    allowed = allowed.filter((a) => typeof a === 'number' && Number.isFinite(a));
     if (!allowed.length) return undefined;
     const v = Number(value);
     if (!Number.isFinite(v)) return allowed[0];
@@ -454,6 +467,69 @@ export function buildAnimateParams(panel, storyboard = {}, { model = DEFAULT_ANI
         params.resolution = resolutions.includes(resolution) ? resolution : info.inputs.resolution.default ?? resolutions[0];
     }
     return params;
+}
+
+// The storyboard cast in castReference()'s member shape. A face whose BytePlus
+// original is under 24 h old is sent as that original (the trusted form).
+export function storyboardCastMembers(cast = [], now = Date.now()) {
+    return cast
+        .filter((c) => text(c?.name).trim())
+        .map((c) => {
+            const name = text(c.name).trim();
+            const trust = c.faceOriginal?.original
+                ? { ...c.faceOriginal, ageMs: Math.max(0, now - c.faceOriginal.at), state: trustState(c.faceOriginal.at, now) }
+                : null;
+            const refs = [];
+            if (trust?.state === 'fresh') refs.push({ itemId: c.uid, url: trust.original, trust });
+            else if (c.sheetUrl) refs.push({ itemId: c.uid, url: c.sheetUrl, ...(trust ? { trust } : {}) });
+            const seconds = Number(c.voiceSeconds);
+            const asSeconds = (s) => (Number.isFinite(Number(s)) && Number(s) > 0 ? Number(s) : null);
+            // Library beds by register ([{ register, url, seconds }]); voiceUrl is the default one.
+            const beds = Array.isArray(c.voiceBeds) && c.voiceBeds.length
+                ? c.voiceBeds.filter((b) => b?.url).map((b, i) => ({ itemId: `${c.uid}-voice-${i}`, url: b.url, seconds: asSeconds(b.seconds), register: b.register || null }))
+                : [];
+            return {
+                id: name.toLowerCase(),
+                name,
+                kind: 'character',
+                notes: text(c.description).trim(),
+                refs,
+                voice: c.voiceUrl ? { itemId: `${c.uid}-voice`, url: c.voiceUrl, seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null, register: null } : (beds[0] || null),
+                voices: beds,
+            };
+        });
+}
+
+/**
+ * Reference-to-video params for a panel (generateMarketingStudioAd): the
+ * panel frame as @Image1, then each panel character's face as @Image2… and
+ * voice as @Video1…, with every one of their lines tagged
+ * "(ensure the voice matches @VideoN)". Returns { params, plan }.
+ * Untested on the real model: whether a frame plus a voice reference in one
+ * request holds the frame's composition (docs/cast.md).
+ */
+export function buildReferenceAnimateParams(panel, storyboard = {}, { cast = [], firstFrameUrl, prompt, resolution, draft = false, register = null, now = Date.now() } = {}) {
+    const info = referenceModels.find((m) => m.id === REFERENCE_ANIMATE_MODEL);
+    if (!firstFrameUrl) throw new Error('No first frame: draw the panel first');
+    const base = text(prompt).trim() || animatePrompt(panel);
+    const picked = (panel.characters || []).map((c) => c.name).filter(Boolean);
+    const plan = castReference(base, storyboardCastMembers(cast, now), { picked, images: 1, register, now });
+    const lead = "@Image1 is this shot's storyboard frame: match its framing, composition, setting and light.";
+    const params = {
+        model: REFERENCE_ANIMATE_MODEL,
+        prompt: `${lead}
+
+${plan.prompt}`,
+        images_list: [firstFrameUrl, ...plan.imageRefs.map((r) => r.url)],
+    };
+    if (plan.voiceRefs.length) params.video_files = plan.voiceRefs.map((v) => v.url);
+    params.duration = snapDuration(panel.duration_sec, info.inputs.duration.enum);
+    const aspect = supportedAspect(info.inputs.aspect_ratio.enum, storyboard.aspect_ratio);
+    if (aspect) params.aspect_ratio = aspect;
+    const resolutions = info.inputs.resolution.enum;
+    params.resolution = resolutions.includes(resolution) ? resolution : info.inputs.resolution.default;
+    if (draft) params.draft = true;
+    return { params, plan };
 }
 
 // ── Cost (rough estimates, not billing) ─────────────────────────────────────

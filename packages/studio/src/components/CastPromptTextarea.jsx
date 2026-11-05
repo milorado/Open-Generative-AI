@@ -1,11 +1,12 @@
 "use client";
 
-// A prompt textarea that knows the cast (Library images tagged "cast", see
-// ../cast/mentions.js). Typing @ opens the cast list; picking one writes @Name
-// into the text. The members the prompt names show as chips under it, with
-// whether their pictures go along (the model takes reference images and there
-// are free slots) or only their words. Resolution happens in the studio at
-// submit; this component only edits the text.
+// A prompt textarea that knows the cast (Library images and voice videos
+// tagged "cast", see ../cast/mentions.js). Typing @ opens the cast list;
+// picking one writes @Name into the text. The members the prompt names show as
+// chips under it, with whether their pictures go along (the model takes
+// reference images and there are free slots) or only their words, and on a
+// reference-to-video model whether their voice goes too (../cast/reference.js).
+// Resolution happens in the studio at submit; this component only edits the text.
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { listLibrary } from "../library/client.js";
@@ -28,7 +29,8 @@ export function useCast() {
     if (!force && Date.now() - loadedAt.current < REFRESH_MS) return;
     loadedAt.current = Date.now();
     try {
-      const { items } = await listLibrary({ tag: "cast", kind: "image", limit: 200 });
+      // Pictures and voices (videos); castFromLibrary drops everything else.
+      const { items } = await listLibrary({ tag: "cast", limit: 200 });
       setMembers(castFromLibrary(items || []));
     } catch {
       setMembers([]);
@@ -41,7 +43,7 @@ export function useCast() {
 const KIND_LABEL = { character: "Character", product: "Product", place: "Place" };
 
 const CastPromptTextarea = forwardRef(function CastPromptTextarea(
-  { value, onValueChange, onChange, onKeyDown, members, refSlots = 0, ...props },
+  { value, onValueChange, onChange, onKeyDown, members, refSlots = 0, plan = null, ...props },
   forwardedRef,
 ) {
   const ref = useRef(null);
@@ -94,8 +96,12 @@ const CastPromptTextarea = forwardRef(function CastPromptTextarea(
     onKeyDown?.(e);
   };
 
-  // The same allocation resolveCast() makes at submit.
-  const sendsPictures = new Set(allocate(named.filter((m) => m.refs.length), refSlots).map((p) => p.member.id));
+  // The same allocation resolveCast() makes at submit, or the reference plan
+  // (castReference) when the studio passes one.
+  const sendsPictures = plan
+    ? new Set(plan.members.filter((m) => plan.imageRefs.some((r) => m.refs.includes(r))).map((m) => m.id))
+    : new Set(allocate(named.filter((m) => m.refs.length), refSlots).map((p) => p.member.id));
+  const voiceOf = new Map((plan?.voices || []).map((v) => [v.name, v.handle]));
 
   return (
     <div className="relative w-full">
@@ -117,7 +123,7 @@ const CastPromptTextarea = forwardRef(function CastPromptTextarea(
               <PromptMenuItem
                 key={m.id}
                 selected={i === highlight}
-                description={`${KIND_LABEL[m.kind] || m.kind} · ${m.refs.length} picture${m.refs.length === 1 ? "" : "s"}${m.notes ? ` · ${m.notes}` : ""}`}
+                description={`${KIND_LABEL[m.kind] || m.kind} · ${m.refs.length} picture${m.refs.length === 1 ? "" : "s"}${m.voice ? " · voice" : ""}${m.notes ? ` · ${m.notes}` : ""}`}
                 onMouseDown={(e) => { e.preventDefault(); pick(m); }}
               >
                 @{m.name}
@@ -138,11 +144,16 @@ const CastPromptTextarea = forwardRef(function CastPromptTextarea(
               >
                 {m.refs[0]?.thumb ? <img src={m.refs[0].thumb} alt="" className="w-5 h-5 rounded-full object-cover" /> : <span className="w-5" />}
                 @{m.name}
-                <span className="opacity-60">{pictures ? "pictures" : "words only"}</span>
+                <span className="opacity-60">{pictures ? "pictures" : "words only"}{voiceOf.has(m.name) ? ` + voice ${voiceOf.get(m.name)}` : ""}</span>
               </span>
             );
           })}
         </div>
+      )}
+      {plan?.warnings?.length > 0 && (
+        <ul className="pt-1.5 space-y-0.5">
+          {plan.warnings.map((w) => <li key={w} className="text-[10px] text-amber-300/80">{w}</li>)}
+        </ul>
       )}
     </div>
   );

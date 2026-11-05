@@ -9,7 +9,12 @@ import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { uploadFile, resumeRequest } from "../muapi.js";
 import { gatewayModels } from "../models.js";
 import { presets as allPresets } from "../presets/presets.js";
-import { runPreset, validatePreset } from "../presets/runPreset.js";
+import { buildPresetParams, runPreset, runPresetParams, validatePreset } from "../presets/runPreset.js";
+import { useCast } from "./CastPromptTextarea.jsx";
+import { refUrls } from "../cast/mentions.js";
+import { libraryCopyUploader } from "../cast/upload.js";
+import { castRunPlan, rowCast, takesCast, withCast } from "../batch/cast.js";
+import { voiceRegisters } from "../cast/reference.js";
 import {
   parseTable,
   serializeCSV,
@@ -147,19 +152,36 @@ function handleQueueEvent(event) {
   runtime.listener?.state(event.state);
 }
 
+// A row with a cast: the preset's params plus the cast's faces (@Image after the
+// preset's images) and voices (@Video after its videos), lines tagged
+// (../batch/cast.js). Cast files only in the Library copy go to fal first.
+async function runWithCast(p, onRequestId) {
+  const params = buildPresetParams(p.preset, { slots: p.slots, media: p.media, overrides: p.overrides });
+  if (p.prompt) params.prompt = p.prompt;
+  const plan = castRunPlan(p.preset, params, p.cast.names, p.cast.members, { media: p.media, register: p.cast.register });
+  if (!plan) return runPresetParams(runtime.apiKey, p.preset, { ...params, onRequestId });
+  const upload = libraryCopyUploader(runtime.apiKey);
+  runtime.castUploads ||= new Map();
+  const images = await refUrls(plan.imageRefs, upload, runtime.castUploads, { preferOriginal: true });
+  const voices = await refUrls(plan.voiceRefs, upload, runtime.castUploads);
+  return runPresetParams(runtime.apiKey, p.preset, { ...withCast(params, plan, { images, voices }), onRequestId });
+}
+
 function getQueue() {
   if (!runtime.queue) {
     runtime.queue = createBatchQueue({
       concurrency: 2,
       onEvent: handleQueueEvent,
       run: (p, { onRequestId }) =>
-        runPreset(runtime.apiKey, p.preset, {
-          slots: p.slots,
-          media: p.media,
-          overrides: p.overrides,
-          prompt: p.prompt || undefined,
-          onRequestId,
-        }),
+        p.cast?.names?.length
+          ? runWithCast(p, onRequestId)
+          : runPreset(runtime.apiKey, p.preset, {
+            slots: p.slots,
+            media: p.media,
+            overrides: p.overrides,
+            prompt: p.prompt || undefined,
+            onRequestId,
+          }),
     });
   }
   return runtime.queue;
@@ -352,6 +374,10 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
 
   const preset = useMemo(() => presets.find((p) => p.id === presetId) || presets[0], [presetId]);
   const model = gatewayModels[preset?.model];
+  // The cast for rows without a cast column (reference presets only).
+  const { members: castMembers, refresh: refreshCast } = useCast();
+  const [castPick, setCastPick] = useState([]);
+  const [castRegister, setCastRegister] = useState(""); // voice bed for rows without a voice_register column
 
   runtime.apiKey = apiKey;
   runtime.callbacks = { onGenerationComplete, onGenerationError };
@@ -751,6 +777,9 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
   const queueItems = (uids) => uids.map((uid) => {
     const i = rows.findIndex((r) => r.uid === uid);
     const run = mapping.runs[i];
+    const names = takesCast(preset) ? rowCast(run, castPick) : [];
+    const register = run.voiceRegister || castRegister || null;
+    const plan = names.length && run.params ? castRunPlan(preset, run.params, names, castMembers, { media: run.media, register }) : null;
     return {
       id: uid,
       payload: {
@@ -759,10 +788,19 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
         media: run.media,
         overrides: run.overrides,
         prompt: run.prompt,
-        renderedPrompt: run.params?.prompt,
+        renderedPrompt: plan?.prompt || run.params?.prompt,
+        // A snapshot of the members, so a queued row runs with the cast it was queued with.
+        ...(names.length ? { cast: { names, register, members: castMembers.filter((m) => names.some((n) => n.toLowerCase() === m.name.toLowerCase())) } } : {}),
       },
     };
   });
+  const castPreview = useMemo(() => {
+    if (!takesCast(preset)) return null;
+    const i = mapping.runs.findIndex((r) => r.params && rowCast(r, castPick).length);
+    if (i < 0) return null;
+    const run = mapping.runs[i];
+    return { row: i + 1, plan: castRunPlan(preset, run.params, rowCast(run, castPick), castMembers, { media: run.media, register: run.voiceRegister || castRegister || null }) };
+  }, [preset, mapping, castPick, castMembers, castRegister]);
 
   const submit = (uids) => {
     if (!uids.length) return;
@@ -1115,6 +1153,40 @@ export default function BatchStudio({ apiKey, droppedFiles, onFilesHandled, onGe
                   {mapping.runs.map((run, i) => run.warnings.length > 0 && !run.errors.length && (
                     <div key={`w${i}`} className="text-white/45">Row {i + 1}: {run.warnings.join("; ")}</div>
                   ))}
+                </div>
+              )}
+
+              {takesCast(preset) && castMembers.length > 0 && (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5" onMouseEnter={() => refreshCast()}>
+                    <span className="text-[11px] text-white/50 mr-1">Cast in every row</span>
+                    {castMembers.filter((m) => m.kind === "character" || m.refs.length).map((m) => {
+                      const on = castPick.includes(m.name);
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          disabled={locked}
+                          onClick={() => setCastPick((prev) => (on ? prev.filter((n) => n !== m.name) : [...prev, m.name]))}
+                          className={`h-6 px-2 rounded-full border text-[10px] font-semibold ${on ? "border-[#22d3ee]/40 bg-[#22d3ee]/10 text-[#22d3ee]" : "border-white/10 text-white/50 hover:text-white"}`}
+                          title={`${m.refs.length} picture${m.refs.length === 1 ? "" : "s"}${m.voice ? " and a voice" : ""}`}
+                        >
+                          @{m.name}{m.voice ? " · voice" : ""}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {voiceRegisters(castMembers).length > 0 && (
+                    <label className="text-[11px] text-white/50 flex items-center gap-2">
+                      Voice bed
+                      <select className="bg-[#030303] border border-white/10 rounded-lg px-2 py-1 text-xs" value={castRegister} disabled={locked} onChange={(e) => setCastRegister(e.target.value)}>
+                        <option value="">Default</option>
+                        {voiceRegisters(castMembers).map((r) => <option key={r} value={r}>{r}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  <p className="text-[10px] text-white/35">Rows with a <code>cast</code> column (names, | between) use their own; a <code>voice_register</code> column picks a row's voice bed. Faces go after the preset's images, voices as @Video after its videos; each of a voiced character's lines asks for that voice.</p>
+                  {castPreview?.plan?.warnings?.map((w) => <p key={w} className="text-[10px] text-amber-300/80">Row {castPreview.row}: {w}</p>)}
                 </div>
               )}
 

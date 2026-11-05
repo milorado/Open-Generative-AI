@@ -171,9 +171,11 @@ const cast = castFromLibrary(libraryItems);
 const byName = (n) => cast.find((m) => m.name === n);
 
 test('cast comes from tagged, titled Library images, grouped by name', () => {
+  // A cast-tagged video is a character's voice (tests/cast.test.mjs); alone it is a voice-only member.
   assert.deepEqual(cast.map((m) => [m.name, m.kind, m.refs.length]), [
-    ['Mara', 'character', 2], ['Glow Serum', 'product', 1], ['Marabou', 'character', 1], ['Dock', 'place', 1],
+    ['Mara', 'character', 2], ['Glow Serum', 'product', 1], ['Marabou', 'character', 1], ['Dock', 'place', 1], ['Clip', 'character', 0],
   ]);
+  assert.equal(byName('Clip').voice.url, FAL('x1'));
   assert.equal(byName('Mara').notes, 'a woman in her forties, short grey hair, red wool coat.');
   assert.deepEqual(byName('Mara').refs.map((r) => r.url), [FAL('a1'), FAL('a2')]);
   assert.deepEqual(byName('Dock').refs, [{ itemId: 'd1', url: null, localUrl: '/api/media/d1.png', thumb: '/api/media/d1.png' }]);

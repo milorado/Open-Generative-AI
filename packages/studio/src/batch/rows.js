@@ -11,6 +11,10 @@
 //   aspect_ratio | aspect, duration | duration_sec, resolution,
 //   any other key in the model's catalog inputs   → run override
 //   gen_prompt | prompt      prompt sent verbatim instead of the template
+//   cast                     cast member names ('|' or ',' between them) whose
+//                            faces and voices join the row (reference presets;
+//                            ../batch/cast.js)
+//   voice_register | voice   which voice bed the row's cast sends (calm, urgent …)
 //   status, job_id | request_id, result_url | output_url, error,
 //   started_at, finished_at, gen_run              → tracker state (read on import, rewritten on export)
 //   anything else            passthrough metadata, preserved in export
@@ -26,6 +30,8 @@ const STANDARD_OVERRIDES = ['aspect_ratio', 'duration', 'resolution'];
 // Inputs the preset itself fills (prompt / reference images), not overridable per row.
 const NON_OVERRIDE_INPUTS = new Set(['prompt', 'text', 'images_list']);
 const PROMPT_COLUMNS = new Set(['gen_prompt', 'prompt']);
+const CAST_COLUMN = 'cast';
+const REGISTER_COLUMNS = new Set(['voice_register', 'voice']);
 
 // Tracker state columns (slate-runner names first, our aliases after).
 export const STATE_FIELDS = {
@@ -96,6 +102,8 @@ export function planColumns(preset, columns) {
         if (norm.endsWith('_url') && mediaKeys.has(norm.slice(0, -4))) return claim('media', mediaKeys.get(norm.slice(0, -4)));
         if (norm === 'id') return claim('id', 'id');
         if (PROMPT_COLUMNS.has(norm)) return claim('prompt', 'prompt');
+        if (norm === CAST_COLUMN && !slotKeys.has(norm) && !mediaKeys.has(norm)) return claim('cast', 'cast');
+        if (REGISTER_COLUMNS.has(norm) && !slotKeys.has(norm) && !mediaKeys.has(norm)) return claim('register', 'register');
         if (STATE_LOOKUP[norm]) return claim('state', STATE_LOOKUP[norm]);
         const override = OVERRIDE_ALIASES[norm] || norm;
         if (overrides.has(override)) return claim('override', override);
@@ -110,6 +118,10 @@ const SINGLE_MEDIA_TARGETS = new Set(['image_url', 'last_image', 'video_url', 'a
 
 function coerceOverride(key, raw, modelInput) {
     const value = String(raw).trim();
+    // A word the enum lists as-is ('auto' among numeric durations) is taken verbatim.
+    if (modelInput?.enum?.some((v) => typeof v === 'string' && v.toLowerCase() === value.toLowerCase() && !Number.isFinite(Number(v)))) {
+        return { value: modelInput.enum.find((v) => typeof v === 'string' && v.toLowerCase() === value.toLowerCase()) };
+    }
     const type = modelInput?.type || (key === 'duration' ? 'int' : 'string');
     let out = value;
     if (type === 'int' || type === 'float') {
@@ -169,6 +181,8 @@ export function recordToRun(preset, plan, record) {
     const warnings = [];
     let prompt = '';
     let id = '';
+    let cast = [];
+    let voiceRegister = '';
 
     for (const col of plan) {
         const raw = record[col.column] ?? '';
@@ -206,6 +220,13 @@ export function recordToRun(preset, plan, record) {
             case 'prompt':
                 prompt = value.trim();
                 break;
+            case 'cast':
+                cast = value.split(/[|,]/).map((s) => s.trim()).filter(Boolean);
+                if (cast.length && preset.kind !== 'reference') warnings.push('cast needs a reference-to-video preset; this one sends no faces or voices');
+                break;
+            case 'register':
+                voiceRegister = value.trim().toLowerCase();
+                break;
             case 'state':
                 if (value.trim() !== '') state[col.key] = value.trim();
                 break;
@@ -230,7 +251,7 @@ export function recordToRun(preset, plan, record) {
     } catch (err) {
         errors.push(err.message);
     }
-    return { id, slots, media, overrides, prompt, meta, state: stateFromRecord(state), params, errors, warnings };
+    return { id, slots, media, overrides, prompt, cast, voiceRegister, meta, state: stateFromRecord(state), params, errors, warnings };
 }
 
 // Whole-table mapping. records: [{ [column]: value }].

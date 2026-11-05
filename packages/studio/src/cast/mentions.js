@@ -9,10 +9,19 @@
 // reference images, its pictures are added to images_list and the prompt says
 // which image holds whom. Pure: the studios and the tests use the same code.
 //
+// A cast character may also have a voice: a Library video with the same title
+// and the cast tag (the voice over a black screen, see ./voice.js). Pictures
+// made on BytePlus keep their original link and its age (ref.trust), because
+// only the original is a trusted face there. The reference-to-video request
+// (pictures as @ImageN, voices as @VideoN, voice tags after each line) is
+// built in ./reference.js.
+//
 // The mention matching (findMentions, mentioned, mentionQuery) and the picture
 // allocation are adapted from OpenField by David Wexler / Strangeloop Studios
 // (MIT, https://github.com/wexloops/openfield, src/mentions.ts and
 // server/cast.ts at 96cf7c1). See THIRD-PARTY-NOTICES.md.
+
+import { registerFromTags, trustOf } from "./voice.js";
 
 export const CAST_TAG = "cast";
 export const CAST_KINDS = ["character", "product", "place"];
@@ -72,16 +81,22 @@ export function falFetchable(url) {
 
 /**
  * Cast members from Library items (as listLibrary returns them). Only images
- * with a cast tag and a valid title count. Each ref is
+ * and videos with a cast tag and a valid title count. Each picture ref is
  *   { itemId, url }        url: a fal CDN URL the model can fetch, or null
  *   { itemId, localUrl }   when only the local copy is left (BytePlus and
  *                          Replicate outputs expire), to re-upload first
+ * plus `trust` ({ original, at, ageMs, state }, ./voice.js trustOf) when
+ * BytePlus made the picture. A character's first cast video is its voice:
+ *   member.voice = { itemId, url | null, localUrl, seconds | null }
+ * (seconds from the voice-bed job's params). A character may have one bed per
+ * register (tag "voice:calm", "voice:urgent"): member.voices lists them all,
+ * each with `register` (null = untagged), and member.voice is the first.
  * Members keep the order their first item came in; refs too.
  */
-export function castFromLibrary(items = []) {
+export function castFromLibrary(items = [], { now = Date.now() } = {}) {
   const byName = new Map();
   for (const item of items) {
-    if (!item || item.kind !== "image") continue;
+    if (!item || (item.kind !== "image" && item.kind !== "video")) continue;
     const kind = castKindFromTags(item.tags || []);
     if (!kind) continue;
     const name = String(item.title || "").trim();
@@ -89,13 +104,34 @@ export function castFromLibrary(items = []) {
     const key = name.toLowerCase();
     let member = byName.get(key);
     if (!member) {
-      member = { id: key, name, kind, notes: "", refs: [] };
+      member = { id: key, name, kind, notes: "", refs: [], voice: null, voices: [] };
       byName.set(key, member);
     }
     if (!member.notes && item.notes) member.notes = String(item.notes).trim();
     const remote = item.remoteUrl || item.url;
-    if (falFetchable(remote)) member.refs.push({ itemId: item.id, url: remote, thumb: item.url || remote });
-    else if (item.localUrl) member.refs.push({ itemId: item.id, url: null, localUrl: item.localUrl, thumb: item.localUrl });
+    if (item.kind === "video") {
+      if (kind !== "character") continue;
+      const register = registerFromTags(item.tags || []);
+      if (member.voices.some((v) => v.register === register)) continue; // one bed per register
+      const seconds = Number(item.params?.voice_seconds);
+      const bed = {
+        itemId: item.id,
+        url: falFetchable(remote) ? remote : null,
+        localUrl: item.localUrl || null,
+        seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null,
+        register,
+      };
+      member.voices.push(bed);
+      if (!member.voice) member.voice = bed;
+      continue;
+    }
+    const trust = trustOf(item, now);
+    const extra = trust ? { trust } : {};
+    if (falFetchable(remote)) member.refs.push({ itemId: item.id, url: remote, thumb: item.url || remote, ...extra });
+    else if (item.localUrl) member.refs.push({ itemId: item.id, url: null, localUrl: item.localUrl, thumb: item.localUrl, ...extra });
+    else if (trust?.state === "fresh") member.refs.push({ itemId: item.id, url: null, localUrl: null, thumb: trust.original, ...extra });
+    // A BytePlus face whose link expired and has no Library copy: not usable, but worth a warning.
+    else if (trust) (member.lostFaces ||= []).push(trust);
   }
   return [...byName.values()];
 }
@@ -158,7 +194,7 @@ export function mentionMatches(query, members, limit = 6) {
 }
 
 /** Replace each mention: a member's first one with `first(member)`, later ones with its name. */
-function rewrite(text, members, first) {
+export function rewrite(text, members, first) {
   const ms = findMentions(text, members);
   if (!ms.length) return text;
   const done = new Set();
@@ -173,7 +209,7 @@ function rewrite(text, members, first) {
   return out + text.slice(at);
 }
 
-const notesOf = (m) => String(m.notes || "").trim().replace(/[.\s]+$/, "");
+export const notesOf = (m) => String(m.notes || "").trim().replace(/[.\s]+$/, "");
 
 /** Words only: "@Mara walks" → "Mara (a woman in her forties, ...) walks". */
 export function plainText(text, members) {
@@ -199,9 +235,9 @@ export function allocate(members, slots) {
   return picks.filter((p) => p.refs.length);
 }
 
-const KIND_WORD = { character: "person", product: "product", place: "place" };
+export const KIND_WORD = { character: "person", product: "product", place: "place" };
 
-function imagesPhrase(first, n, handles) {
+export function imagesPhrase(first, n, handles) {
   if (handles) return Array.from({ length: n }, (_, k) => `@Image${first + k}`).join(n === 2 ? " and " : ", ");
   if (n === 1) return `reference image ${first}`;
   if (n === 2) return `reference images ${first} and ${first + 1}`;
@@ -253,11 +289,16 @@ export function resolveCast(text, members, { slots = 0, offset = 0, handles = fa
  * The URLs to send for resolved refs. Refs whose picture is only in the local
  * Library copy go through `upload(localUrl)` (browser: fetch the copy, put it in
  * fal storage) once; `cache` (a Map, itemId → url) remembers the result.
+ * With `preferOriginal` (the request may run on BytePlus) a picture BytePlus
+ * made under 24 h ago goes as its original link, the only form BytePlus trusts.
  */
-export async function refUrls(refs, upload, cache = new Map()) {
+export async function refUrls(refs, upload, cache = new Map(), { preferOriginal = false } = {}) {
   const out = [];
   for (const ref of refs) {
+    if (preferOriginal && ref.trust?.state === "fresh" && ref.trust.original) { out.push(ref.trust.original); continue; }
     if (ref.url) { out.push(ref.url); continue; }
+    // A fresh BytePlus picture not yet copied to the Library: its original link still works.
+    if (!ref.localUrl && ref.trust?.state === "fresh" && ref.trust.original) { out.push(ref.trust.original); continue; }
     if (cache.has(ref.itemId)) { out.push(cache.get(ref.itemId)); continue; }
     if (!upload || !ref.localUrl) throw new Error("A cast picture is no longer on fal and has no Library copy to send.");
     const url = await upload(ref.localUrl);

@@ -8,10 +8,15 @@
 // The logic lives in ../storyboard (no React); this file is the UI around it.
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { generateImage, generateI2I, generateI2V, uploadFile, resumeRequest } from "../muapi.js";
+import { generateImage, generateI2I, generateI2V, generateMarketingStudioAd, uploadFile, resumeRequest } from "../muapi.js";
+import { useCast } from "./CastPromptTextarea.jsx";
+import { refUrls } from "../cast/mentions.js";
+import { libraryCopyUploader } from "../cast/upload.js";
+import { trustNote } from "../cast/voice.js";
+import { voiceRegisters } from "../cast/reference.js";
 import { sendToStudio } from "../handoff.js";
 import { segmentsFromStoryboard } from "../assemble.js";
-import { i2vModels, getI2IModelById, getI2VModelById, getDurationsForI2VModel, getResolutionsForI2VModel } from "../models.js";
+import { i2vModels, referenceModels, getI2IModelById, getI2VModelById, getDurationsForI2VModel, getResolutionsForI2VModel } from "../models.js";
 import { SHOTS, ANGLES, MOVES, LENSES, ASPECTS, validateStoryboard, animatePrompt } from "../storyboard/schema.js";
 import {
   checkPlanner,
@@ -31,6 +36,10 @@ import {
   pickSketchCall,
   buildRenderParams,
   buildAnimateParams,
+  buildReferenceAnimateParams,
+  storyboardCastMembers,
+  isAnimateModel,
+  REFERENCE_ANIMATE_MODEL,
   pickFirstFrame,
   estimateCost,
   formatUsd,
@@ -58,6 +67,8 @@ const DEFAULT_SETTINGS = {
   renderModel: DEFAULT_RENDER_MODEL,
   animateModel: DEFAULT_ANIMATE_MODEL,
   animateResolution: "",
+  animateDraft: false,
+  animateVoiceRegister: "",
 };
 
 const LENS_LABEL = { 84: "84° wide", 63: "63° mod. wide", 47: "47° normal", 29: "29° tele" };
@@ -547,17 +558,23 @@ function PanelEditor({ panel, castNames, problems, busy, onChange, onRename, onC
 
 // ── Animate dialog ───────────────────────────────────────────────────────────
 
-function AnimateDialog({ panel, entry = {}, storyboard, settings, setSettings, promptOverride, setPromptOverride, onGenerate, onClose, title }) {
+function AnimateDialog({ panel, entry = {}, storyboard, cast = [], settings, setSettings, promptOverride, setPromptOverride, onGenerate, onClose, title }) {
   const firstFrame = pickFirstFrame(entry);
-  const model = getI2VModelById(settings.animateModel) ? settings.animateModel : DEFAULT_ANIMATE_MODEL;
-  const info = getI2VModelById(model);
-  const resolutions = getResolutionsForI2VModel(model);
-  const durations = getDurationsForI2VModel(model);
+  const model = isAnimateModel(settings.animateModel) ? settings.animateModel : DEFAULT_ANIMATE_MODEL;
+  // Seedance 2.5 Reference: the cast's faces and voices go along (storyboard/client.js).
+  const isRef = model === REFERENCE_ANIMATE_MODEL;
+  const refInputs = isRef ? referenceModels.find((m) => m.id === model)?.inputs : null;
+  const info = isRef ? { name: "Seedance 2.5 Reference" } : getI2VModelById(model);
+  const resolutions = isRef ? refInputs.resolution.enum : getResolutionsForI2VModel(model);
+  const durations = isRef ? refInputs.duration.enum.filter((d) => typeof d === "number") : getDurationsForI2VModel(model);
   const prompt = promptOverride ?? animatePrompt(panel);
+  const registers = isRef ? voiceRegisters(storyboardCastMembers(cast)) : [];
   let params = null;
+  let plan = null;
   let paramError = null;
   try {
-    params = buildAnimateParams(panel, storyboard, { model, firstFrameUrl: firstFrame.url, prompt, resolution: settings.animateResolution });
+    if (isRef) ({ params, plan } = buildReferenceAnimateParams(panel, storyboard, { cast, firstFrameUrl: firstFrame.url, prompt, resolution: settings.animateResolution, draft: settings.animateDraft, register: settings.animateVoiceRegister || null }));
+    else params = buildAnimateParams(panel, storyboard, { model, firstFrameUrl: firstFrame.url, prompt, resolution: settings.animateResolution });
   } catch (err) {
     paramError = err.message;
   }
@@ -589,8 +606,24 @@ function AnimateDialog({ panel, entry = {}, storyboard, settings, setSettings, p
             <span className={LABEL}>Image-to-video model</span>
             <select className={INPUT} value={model} onChange={(e) => setSettings((s) => ({ ...s, animateModel: e.target.value }))}>
               {i2vModels.map((m) => <option key={m.id} value={m.id}>{m.name}{m.id === DEFAULT_ANIMATE_MODEL ? " (cheap drafts)" : ""}</option>)}
+              <option value={REFERENCE_ANIMATE_MODEL}>Seedance 2.5 Reference · cast faces + voices</option>
             </select>
           </label>
+          {isRef && (
+            <label className="flex items-center gap-2 text-[11px] text-white/60">
+              <input type="checkbox" checked={Boolean(settings.animateDraft)} onChange={(e) => setSettings((s) => ({ ...s, animateDraft: e.target.checked }))} />
+              Draft (480p preview; finish at 1080p on fal within 7 days)
+            </label>
+          )}
+          {isRef && registers.length > 0 && (
+            <label>
+              <span className={LABEL}>Voice bed</span>
+              <select className={INPUT} value={settings.animateVoiceRegister || ""} onChange={(e) => setSettings((s) => ({ ...s, animateVoiceRegister: e.target.value }))}>
+                <option value="">Default</option>
+                {registers.map((r) => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </label>
+          )}
           {resolutions.length > 0 && (
             <label>
               <span className={LABEL}>Resolution</span>
@@ -625,12 +658,28 @@ function AnimateDialog({ panel, entry = {}, storyboard, settings, setSettings, p
         <textarea className={`${INPUT} min-h-[110px]`} value={prompt} onChange={(e) => setPromptOverride(e.target.value)} />
       </label>
 
+      {isRef && (
+        <div className="mt-2 text-[11px] text-white/50 flex flex-col gap-1">
+          <p>
+            The frame goes in as @Image1, a reference rather than a locked start frame
+            {plan?.voices?.length ? `; voices: ${plan.voices.map((v) => `${v.name} ${v.handle}`).join(", ")}` : "; no character in this panel has a voice"}.
+            Untested: whether Seedance 2.5 holds a frame and a voice reference together (a source says it rejects a start frame with audio).
+          </p>
+          {plan?.warnings?.map((w) => <p key={w} className="text-amber-300/80">{w}</p>)}
+          {params?.prompt && (
+            <details>
+              <summary className="cursor-pointer text-white/40">Prompt as sent</summary>
+              <pre className="whitespace-pre-wrap text-white/60 mt-1">{params.prompt}</pre>
+            </details>
+          )}
+        </div>
+      )}
       {paramError && <p className="mt-2 text-[11px] text-red-300">{paramError}</p>}
       {video?.status === "failed" && <p className="mt-2 text-[11px] text-red-300 break-words">Last attempt failed: {video.error}</p>}
 
       {video?.url && (
         <div className="mt-4">
-          <span className={LABEL}>Result{video.model ? ` · ${getI2VModelById(video.model)?.name || video.model}` : ""}</span>
+          <span className={LABEL}>Result{video.model ? ` · ${getI2VModelById(video.model)?.name || (video.model === REFERENCE_ANIMATE_MODEL ? "Seedance 2.5 Reference" : video.model)}` : ""}</span>
           <video src={video.url} className="w-full rounded-lg bg-black" style={{ aspectRatio: cssAspect(storyboard.aspect_ratio) }} controls playsInline preload="metadata" />
           <div className="flex gap-3 mt-2">
             <button type="button" className={LINK} onClick={() => downloadFile(video.url, `${slug(title)}-${panel.id}.mp4`)}>Download</button>
@@ -704,7 +753,7 @@ export default function StoryboardStudio({ apiKey, droppedFiles, onFilesHandled,
       setCast(Array.isArray(stored.cast) ? stored.cast.filter((c) => c?.uid) : []);
       const s = { ...DEFAULT_SETTINGS, ...(stored.settings || {}) };
       if (!RENDER_MODELS.includes(s.renderModel)) s.renderModel = DEFAULT_RENDER_MODEL;
-      if (!getI2VModelById(s.animateModel)) s.animateModel = DEFAULT_ANIMATE_MODEL;
+      if (!isAnimateModel(s.animateModel)) s.animateModel = DEFAULT_ANIMATE_MODEL;
       if (!ASPECTS.includes(s.aspect_ratio)) s.aspect_ratio = DEFAULT_SETTINGS.aspect_ratio;
       setSettings(s);
       setAnimPrompts(stored.animPrompts || {});
@@ -801,6 +850,29 @@ export default function StoryboardStudio({ apiKey, droppedFiles, onFilesHandled,
   // ── Cast ───────────────────────────────────────────────────────────────────
 
   const addCastMember = () => setCast((prev) => [...prev, { uid: newUid(), name: "", description: "", sheetUrl: "" }]);
+  // The Library cast (pictures + voices); a member can join this storyboard's cast.
+  const { members: libraryCast, refresh: refreshLibraryCast } = useCast();
+  const castUploads = useRef(new Map());
+  const [castImport, setCastImport] = useState(null); // { busy: name } | { error }
+  const importLibraryCast = async (id) => {
+    const member = libraryCast.find((m) => m.id === id);
+    if (!member) return;
+    setCastImport({ busy: member.name });
+    try {
+      const upload = libraryCopyUploader(apiKey);
+      const face = member.refs[0] || null;
+      const [sheetUrl] = face ? await refUrls([face], upload, castUploads.current) : [""];
+      // Every voice bed (default, calm, urgent …), each on fal storage.
+      const beds = member.voices?.length ? member.voices : member.voice ? [member.voice] : [];
+      const bedUrls = await refUrls(beds, upload, castUploads.current);
+      const voiceBeds = beds.map((b, i) => ({ register: b.register || null, url: bedUrls[i], seconds: b.seconds || null }));
+      const faceOriginal = face?.trust ? { original: face.trust.original, at: face.trust.at } : null;
+      setCast((prev) => mergeCast(prev, [{ name: member.name, description: member.notes, sheetUrl, voiceBeds, faceOriginal }], newUid));
+      setCastImport(null);
+    } catch (err) {
+      setCastImport({ error: `${member.name}: ${err.message}` });
+    }
+  };
   const updateCast = (uid, patch) => setCast((prev) => prev.map((c) => (c.uid === uid ? { ...c, ...patch } : c)));
   const removeCast = (uid) => {
     setCast((prev) => prev.filter((c) => c.uid !== uid));
@@ -1009,7 +1081,8 @@ export default function StoryboardStudio({ apiKey, droppedFiles, onFilesHandled,
   };
 
   const animate = (panel, params) => {
-    runJob(panel.id, "video", { model: params.model, prompt: params.prompt }, (onRequestId) => generateI2V(apiKey, { ...params, onRequestId })).catch(() => {});
+    const run = params.model === REFERENCE_ANIMATE_MODEL ? generateMarketingStudioAd : generateI2V;
+    runJob(panel.id, "video", { model: params.model, prompt: params.prompt }, (onRequestId) => run(apiKey, { ...params, onRequestId })).catch(() => {});
   };
 
   // ── Export ─────────────────────────────────────────────────────────────────
@@ -1170,6 +1243,24 @@ export default function StoryboardStudio({ apiKey, droppedFiles, onFilesHandled,
               <p className="text-[11px] text-white/40 mb-3">
                 Character sheets keep drawings on-model: up to 4 sheets go into each sketch. Select a sheet slot, then drop an image anywhere — or tap Upload.
               </p>
+              {libraryCast.some((m) => m.kind === "character") && (
+                <div className="mb-3 flex items-center gap-2">
+                  <select
+                    className={INPUT}
+                    value=""
+                    onFocus={() => refreshLibraryCast()}
+                    onChange={(e) => e.target.value && importLibraryCast(e.target.value)}
+                    disabled={Boolean(castImport?.busy)}
+                    aria-label="Add from the Library cast"
+                  >
+                    <option value="">{castImport?.busy ? `Adding ${castImport.busy}…` : "+ From the Library cast (face + voice)"}</option>
+                    {libraryCast.filter((m) => m.kind === "character").map((m) => (
+                      <option key={m.id} value={m.id}>{m.name}{m.voice ? " · voice" : ""}{m.refs.length ? "" : " · no picture"}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {castImport?.error && <p className="text-[11px] text-red-300 mb-2">{castImport.error}</p>}
               <div className="flex flex-col gap-2">
                 {cast.map((c) => {
                   const up = uploads[c.uid];
@@ -1197,6 +1288,13 @@ export default function StoryboardStudio({ apiKey, droppedFiles, onFilesHandled,
                       <div className="min-w-0 flex-1 flex flex-col gap-1.5">
                         <input className={INPUT} value={c.name} placeholder="Name" onChange={(e) => updateCast(c.uid, { name: e.target.value })} />
                         <textarea className={`${INPUT} min-h-[44px]`} value={c.description} placeholder="Short look: age, build, hair, wardrobe" onChange={(e) => updateCast(c.uid, { description: e.target.value })} />
+                        {(c.voiceUrl || c.voiceBeds?.length > 0) && (
+                          <p className="text-[10px] text-[#22d3ee]/80">
+                            Voice {c.voiceBeds?.length ? c.voiceBeds.map((b) => `${b.register || "default"}${b.seconds ? ` ${b.seconds} s` : ""}`).join(", ") : `reference${c.voiceSeconds ? ` · ${c.voiceSeconds} s` : ""}`}: goes along when animating with Seedance 2.5 Reference.{" "}
+                            <button type="button" className={LINK} onClick={() => updateCast(c.uid, { voiceUrl: "", voiceSeconds: null, voiceBeds: [] })}>Remove voice</button>
+                          </p>
+                        )}
+                        {c.faceOriginal && <p className="text-[10px] text-white/45">{trustNote(storyboardCastMembers([c])[0]?.refs[0]?.trust)}</p>}
                         <div className="flex flex-wrap gap-3">
                           <button type="button" className={LINK_ACCENT} onClick={() => pickSheetFile(c.uid)} disabled={Boolean(up)}>{c.sheetUrl ? "Replace sheet" : "Upload sheet"}</button>
                           {c.sheetUrl && <button type="button" className={LINK} onClick={() => updateCast(c.uid, { sheetUrl: "", sheetName: "" })}>Remove sheet</button>}
@@ -1378,6 +1476,7 @@ export default function StoryboardStudio({ apiKey, droppedFiles, onFilesHandled,
           panel={animatingPanel}
           entry={media[animatingPanel.id]}
           storyboard={effective}
+          cast={cast}
           title={storyboard.title}
           settings={settings}
           setSettings={setSettings}
