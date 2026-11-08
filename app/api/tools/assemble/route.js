@@ -8,11 +8,13 @@ import { getLibrary } from '@/lib/library';
 
 // Assemble (lib/media/assemble.js): clips, stills and title cards stitched into
 // one MP4 with cuts or dissolves, burned-in titles and captions, and a music
-// bed ducked under the clips' sound. Free: ffmpeg on this server plus a fal
-// storage upload.
+// bed ducked under the clips' sound. ffmpeg on this server plus a fal storage
+// upload: free unless speech captions are on.
 //   POST { segments: [...], transition?, transitionSeconds?, size?, fit?,
-//          captions?, music?: { url | itemId, volume?, duck? }, label? }
-//     -> { url, duration, width, height, parts, warnings, request_id }
+//          captions?: true | 'speech', badge?, music?: { url | itemId, volume?, duck? }, label? }
+//     -> { url, duration, width, height, parts, warnings, transcript?, request_id }
+// captions: 'speech' transcribes the finished cut with Scribe on fal (about a
+// cent a minute, the only paid step) and burns house-style captions.
 // Segment shapes are in packages/studio/src/assemble.js. Library media is read
 // from the server's own copies; other links must be public https. The result is
 // recorded in the Library as a $0 job. One render at a time, two may wait;

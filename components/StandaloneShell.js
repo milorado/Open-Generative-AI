@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { ImageStudio, VideoStudio, ClippingStudio, LipSyncStudio, RecastStudio, CinemaStudio, AudioStudio, MarketingStudio, AiInfluencerStudio, PresetsStudio, StoryboardStudio, BatchStudio, LibraryStudio, ThreeDStudio, ReshootStudio, AssembleStudio, CameraStageStudio, useHandoffNavigation } from 'studio';
+import { ImageStudio, VideoStudio, ClippingStudio, LipSyncStudio, RecastStudio, CinemaStudio, AudioStudio, MarketingStudio, AiInfluencerStudio, PresetsStudio, StoryboardStudio, BatchStudio, LibraryStudio, ThreeDStudio, ReshootStudio, AssembleStudio, CameraStageStudio, UgcStudio, useHandoffNavigation } from 'studio';
 
 // Vibe Motion, Workflows, Agents, Design Agent and Explore Apps ran on
 // MuAPI's own servers and are not wired to our gateway yet, so they are not mounted.
@@ -92,6 +92,17 @@ const TABS = [
         <rect x="1" y="5" width="15" height="14" rx="2"/>
         <path d="M5 12a3.5 3.5 0 0 1 6-2.5"/>
         <polyline points="11 7 11 9.5 8.5 9.5"/>
+      </svg>
+    )
+  },
+  {
+    id: 'ugc',
+    label: 'UGC Ads',
+    icon: (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="6" y="2" width="12" height="20" rx="2"/>
+        <circle cx="12" cy="9" r="2.5"/>
+        <path d="M8.5 16a3.5 3.5 0 0 1 7 0"/>
       </svg>
     )
   },
@@ -230,7 +241,7 @@ const NAVIGATION_CATEGORIES = [
   {
     id: 'video',
     label: 'Video',
-    tabIds: ['video', 'clipping', 'lipsync', 'body-swap', 'reshoot', 'assemble', 'marketing'],
+    tabIds: ['video', 'clipping', 'lipsync', 'body-swap', 'reshoot', 'ugc', 'assemble', 'marketing'],
     icon: (
       <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="2" y="4" width="15" height="16" rx="2"/>
@@ -784,6 +795,9 @@ export default function StandaloneShell() {
         </div>
         <div className={activeTab === 'reshoot' ? "h-full w-full" : "hidden"}>
           <ReshootStudio apiKey={apiKey} onGenerationComplete={makeSuccessCallback('reshoot')} onGenerationError={makeErrorCallback('reshoot')} />
+        </div>
+        <div className={activeTab === 'ugc' ? "h-full w-full" : "hidden"}>
+          <UgcStudio apiKey={apiKey} onGenerationComplete={makeSuccessCallback('ugc')} onGenerationError={makeErrorCallback('ugc')} />
         </div>
         <div className={activeTab === 'assemble' ? "h-full w-full" : "hidden"}>
           <AssembleStudio apiKey={apiKey} onGenerationComplete={makeSuccessCallback('assemble')} onGenerationError={makeErrorCallback('assemble')} />

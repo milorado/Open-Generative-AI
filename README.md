@@ -60,7 +60,8 @@ npm run dev          # http://localhost:3000
 | **Lip Sync** | Portrait image + audio (or a script, for HeyGen Avatar IV) → talking video, or video + audio → re-synced video. |
 | **Body Swap** (Recast) | Drive a character image with the motion of a source video. |
 | **Re-shoot** | The same clip from a new camera angle (re-angled first frame, then MiniMax H3). |
-| **Assemble** | Clips, stills and title cards → one finished MP4: cuts, crossfades or dips to black, burned-in titles and captions, a music bed that ducks under speech, -14 LUFS. Free (ffmpeg on the server; text needs libass, which the Docker image has). Storyboard, Cinema and the Library send parts here. |
+| **UGC Ads** | Product brief → Claude writes short ad scripts with A/B hooks under honesty rules (the AI presenter never claims to have used the product; claims only from the brief, social proof only from real reviews) → an AI creator photo + HeyGen stock voice speaks each hook and each body as separate clips (HeyGen Avatar IV, $0.10/s) → Assemble cuts hook + body + end card into a 9:16 ad with speech captions and an "AI-generated" label. A 20 s ad is about $2; another hook about $0.30. |
+| **Assemble** | Clips, stills and title cards → one finished MP4: cuts, crossfades or dips to black, burned-in titles, typed or speech captions (Scribe, about a cent a minute), an optional corner label, a music bed that ducks under speech, -14 LUFS. Otherwise free (ffmpeg on the server; text needs libass, which the Docker image has). Storyboard, Cinema, UGC Ads and the Library send parts here. |
 | **Marketing** | Product image (+ optional avatar, extra references and an optional reference clip you upload) → video ad via a reference-to-video model. |
 | **Audio** | Music and speech models. |
 | **Presets** | One-click recipes: pick a preset, fill its slots and media, run. |

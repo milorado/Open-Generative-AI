@@ -16,6 +16,7 @@ export const ASSEMBLE_LIMITS = {
   transition: { min: 0.2, max: 2, default: 0.5 },
   caption: 200,
   titleText: 120,
+  badge: 40,
 };
 
 export const TRANSITIONS = [
