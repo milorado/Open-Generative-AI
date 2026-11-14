@@ -600,8 +600,10 @@ test('integration: the whole job pipeline with fake fal + Claude', { skip: !have
         // 8 sentences of ~4 s, one every 5 s.
         const spoken = makeWords(Array.from({ length: 8 }, (_, i) => ({ at: i * 5 + 0.5, text: `Point number ${i} is that you should start today.` })));
         const uploads = [];
+        const recorded = [];
         const claudeCalls = [];
         const deps = {
+            recordClip: (clip) => recorded.push(clip),
             config: { ...clippingConfig(), x264Preset: 'ultrafast' },
             fal: {
                 uploadToFal: async (file, { fileName }) => {
@@ -650,6 +652,7 @@ test('integration: the whole job pipeline with fake fal + Claude', { skip: !have
         assert.equal(out.result.source.width, 1280);
         assert.equal(claudeCalls.length, 2, 'highlights + framing');
         assert.equal(claudeCalls[1].messages[0].content.filter((c) => c.type === 'image').length, 6);
+        assert.deepEqual(recorded, out.result.clips, 'each final clip is archived');
         assert.equal(uploads.length, 1 + 2 * 2, 'audio + (mp4 + srt) per clip');
         assert.ok(job.stages.every((s) => s.state === 'done'), JSON.stringify(job.stages));
         assert.equal(out.cost.actual.items.length, 3);

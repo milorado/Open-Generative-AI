@@ -188,7 +188,8 @@ EOF
 
     BUILD=(docker buildx build --platform linux/amd64 --pull --load -t fal-studio:latest
         --build-arg "APP_COMMIT=${COMMIT}" --build-arg "NEXT_PUBLIC_STUDIO_NAME=${NEXT_PUBLIC_STUDIO_NAME:-TomaClip}"
-        --build-arg "NEXT_PUBLIC_BYTEPLUS_MODELS=${NEXT_PUBLIC_BYTEPLUS_MODELS:-}" .)
+        --build-arg "NEXT_PUBLIC_BYTEPLUS_MODELS=${NEXT_PUBLIC_BYTEPLUS_MODELS:-}"
+        --build-arg "NEXT_PUBLIC_HIGGSFIELD_MODELS=${NEXT_PUBLIC_HIGGSFIELD_MODELS:-}" .)
     say "Building the image on this Mac (linux/amd64)"
     if [ "$DRY_RUN" = 1 ]; then
         printf '[dry-run]'; printf ' %q' "${BUILD[@]}"; printf '\n'

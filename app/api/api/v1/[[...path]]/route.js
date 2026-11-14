@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { createFalClient, ApiError } from '@fal-ai/client';
 import { getGatewayModel, toFalInput, extractOutputs, encodeRequestId, decodeRequestId, initiateFalUpload } from '@/lib/falGateway';
 import { parseUploadRequest, FAL_UPLOAD_HOSTS } from '@/lib/upload';
-import { beginJob, checkJob, jobAccepted, jobRejected, jobPolled } from '@/lib/library';
+import { beginJob, checkJob, jobAccepted, jobPolled } from '@/lib/library';
 import { kindForEndpoint } from '@/lib/library/kinds';
 import { registerMediaHosts, allowedMediaUrl } from '@/lib/library/copy';
 import { estimateFalRequest } from '@/lib/spend/estimate';
@@ -40,6 +40,7 @@ import { createReplicateClient, isReplicateConfigured, ReplicateError } from '@/
 import {
     REPLICATE_ENDPOINTS,
     REPLICATE_MEDIA_HOSTS,
+    REPLICATE_COPY_HOSTS,
     toReplicateRequest,
     toGatewayStatus as toReplicateStatus,
     isReplicateRequestId,
@@ -66,6 +67,7 @@ import { submitWithFallback } from '@/lib/backendFallback';
 import { createJobMover } from '@/lib/jobMoves';
 import { recordedRehost, recordedResult } from '@/lib/replicate/rehost';
 import { createIdempotencyCache, idempotencyKey } from '@/lib/idempotency';
+import { settleSubmissionError, uncertainSubmission } from '@/lib/submission';
 
 // Our generation gateway. The studio client (packages/studio/src/muapi.js)
 // calls /api/api/v1/* with MuAPI-shaped requests; we run them on a backend
@@ -445,7 +447,7 @@ function rehostedOutputs(requestId, urls) {
 
 const replicateBackend = {
     name: 'replicate',
-    mediaHosts: REPLICATE_MEDIA_HOSTS,
+    mediaHosts: REPLICATE_COPY_HOSTS,
     model(endpoint) {
         if (!REPLICATE_ENDPOINTS.has(endpoint) || !isReplicateConfigured()) return null;
         const model = getGatewayModel(endpoint);
@@ -713,8 +715,9 @@ async function submit(endpoint, request) {
     if (!candidates.length) return NextResponse.json({ error: 'No backend can run this request as given (for auto-rig without Tripo, the model needs a public link).' }, { status: 400 });
     // Models billed by input length are priced on the measured length, not the max.
     const media = await measureMedia(endpoint, payload);
+    const key = idempotencyKey(request.headers.get('idempotency-key'));
     const response = await submitWithFallback(candidates, async (backend) => {
-        const outcome = await submitTo(backend, endpoint, payload, media);
+        const outcome = await submitTo(backend, endpoint, payload, media, key ? `${endpoint}:${key}` : null);
         if (outcome.accepted && backend.unbilledFailure && candidates.indexOf(backend) < candidates.length - 1) {
             mover.remember(outcome.accepted.request_id, { endpoint, payload, media, candidates });
         }
@@ -728,9 +731,9 @@ async function submit(endpoint, request) {
 }
 
 // One submit attempt on one backend -> { ok, response, error?, accepted? }. Only a backend
-// that threw on submit returns ok: false (fallback-eligible); spend-cap refusals
+// that definitively refused submit returns ok: false (fallback-eligible); uncertain outcomes, spend-cap refusals
 // and missing configuration are final answers.
-async function submitTo(backend, endpoint, payload, media = {}) {
+async function submitTo(backend, endpoint, payload, media = {}, submissionKey = null) {
     const info = backend.model(endpoint);
     const final = (response) => ({ ok: true, response });
     // Spend check first: a refused request never reaches the backend (402),
@@ -741,7 +744,7 @@ async function submitTo(backend, endpoint, payload, media = {}) {
     } catch (error) {
         estimate = { usd: null, basis: 'unknown', reason: `estimate failed: ${error.message}` };
     }
-    const jobInfo = { backend: backend.name, endpoint, modelName: info.name, kind: info.kind, payload, estimate };
+    const jobInfo = { backend: backend.name, endpoint, modelName: info.name, kind: info.kind, payload, estimate, submissionKey };
     if (!backend.configured()) {
         // Nothing will run: answer a cap refusal first, else 503, and record nothing.
         const check = checkJob(jobInfo);
@@ -761,7 +764,9 @@ async function submitTo(backend, endpoint, payload, media = {}) {
             accepted: { request_id, backend: backend.name },
         };
     } catch (error) {
-        jobRejected(job.jobId, error?.message || 'submit failed');
+        const rejected = error?.submissionRejected === true || (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408);
+        settleSubmissionError(getLibrary(), job.jobId, error, { rejected });
+        if (!rejected) return final(NextResponse.json(uncertainSubmission(job.jobId), { status: 409 }));
         return { ok: false, response: backend.errorResponse(error), error };
     }
 }
@@ -779,6 +784,11 @@ async function idempotentSubmit(endpoint, request) {
     const key = idempotencyKey(request.headers.get('idempotency-key'));
     if (!key) return submit(endpoint, request);
     const { status, body, replayed } = await submits.run(`${endpoint}:${key}`, async () => {
+        const previous = getLibrary().jobBySubmissionKey(`${endpoint}:${key}`);
+        if (previous) {
+            if (!previous.request_id) return { status: 409, body: uncertainSubmission(previous.id) };
+            return { status: 200, body: { request_id: previous.request_id, backend: previous.backend } };
+        }
         const response = await submit(endpoint, request);
         return { status: response.status, body: await response.json().catch(() => ({})) };
     });

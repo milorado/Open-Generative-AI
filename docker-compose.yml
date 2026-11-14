@@ -20,6 +20,7 @@ services:
         # NEXT_PUBLIC_* is inlined into the browser bundle at build time, so it
         # comes from .env here (Compose reads ./.env for ${...} substitution).
         NEXT_PUBLIC_STUDIO_NAME: ${NEXT_PUBLIC_STUDIO_NAME:-TomaClip}
+        NEXT_PUBLIC_HIGGSFIELD_MODELS: ${NEXT_PUBLIC_HIGGSFIELD_MODELS:-}
         NEXT_PUBLIC_BYTEPLUS_MODELS: ${NEXT_PUBLIC_BYTEPLUS_MODELS:-}
         # Set by deploy/deploy.sh (git short sha); shown by GET /api/health.
         APP_COMMIT: ${APP_COMMIT:-unknown}
