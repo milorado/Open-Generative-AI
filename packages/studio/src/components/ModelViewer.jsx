@@ -210,6 +210,7 @@ export default function ModelViewer({ src, alt = "3D model", autoRotate = true, 
         const fit = radius / Math.sin(halfFov);
         camera.near = radius / 100;
         camera.far = radius * 100;
+        camera.updateProjectionMatrix();
         // Slightly above, about 15 degrees, like <model-viewer>'s default orbit.
         const lift = THREE.MathUtils.degToRad(15);
         camera.position.copy(target).add(new THREE.Vector3(0, Math.sin(lift), Math.cos(lift)).multiplyScalar(fit * 1.05));

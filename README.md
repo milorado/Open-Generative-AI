@@ -160,6 +160,20 @@ mid-stream keeps its estimate (it may be billed). The Storyboard studio shows
 the planning price on its Plan button before anything is sent.
 See `.env.example` for the knobs.
 
+### Uncertain submissions and retries
+
+A timeout, lost response, or malformed successful response may mean the provider
+accepted a paid job. The gateway returns **409** with `submission_uncertain`,
+keeps the spend reservation and does not fall back to another provider. Check
+the provider's task/billing dashboard before deliberately starting a new request.
+Retries using the same endpoint and `Idempotency-Key` replay the ledger entry,
+including after a server restart; a new Generate click is a new request.
+Only a definitive provider refusal releases that key and refunds its estimate.
+The ledger migrates existing databases to schema v5 on startup; back up `DATA_DIR`
+before upgrading. Clipping now registers final MP4 outputs and SRT text in the
+Library, and local-copy recovery drains all pending pages. Previously skipped
+copies can be retried from the Library after upgrading.
+
 ### BytePlus backend for Seedance 2.5 (optional)
 
 With `BYTEPLUS_API_KEY` set, the three Seedance 2.5 endpoints (text, image and
